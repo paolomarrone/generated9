@@ -47,6 +47,10 @@ struct Wnode
 	ulong	txcount;	/* statistics for rate adaption */
 	ulong	txerror;
 
+	ulong	txcount0;	/* txcount and txerror when the */
+	ulong	txerror0;	/* current failure window started */
+	ulong	badtime;	/* when we gave up on it, transmits failing */
+
 	/* stuff from beacon */
 	uvlong	rs;
 	uvlong	ts;
