@@ -58,6 +58,7 @@ typedef struct TLStunn TLStunn;
 struct Eapconn
 {
 	int	fd;
+	int isinner;
 	int	version;
 
 	uchar	type;
@@ -969,6 +970,13 @@ eapreq(Eapconn *conn, int code, int id, uchar *data, int datalen)
 
 	case 21:	/* EAP-TTLS */
 	case 25:	/* PEAP */
+		if(conn->isinner){
+			uchar resp[2];
+			resp[0] = 3;	/* NAK */
+			resp[1] = 26;	/* offer MS-CHAP-V2 */
+			eapresp(conn, 4, id, resp, sizeof(resp));
+			return;
+		}
 		if(datalen < 2)
 			break;
 		datalen -= 2;
@@ -1102,6 +1110,7 @@ peapclient(int fd)
 	int n, id, code;
 
 	conn.fd = fd = tlswrap(fd, "client EAP encryption");
+	conn.isinner = 1;
 	while((n = read(fd, p = buf, sizeof(buf))) > 0){
 		if(n > 4 && (p[2] << 8 | p[3]) == n && p[4] == 33){
 			code = p[0];
@@ -1241,6 +1250,7 @@ Connect:
 	}
 
 	conn.fd = fd;
+	conn.isinner = 0;
 	conn.write = eapwrite;
 	conn.type = 1;	/* Start */
 	conn.version = 1;
