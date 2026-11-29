@@ -75,6 +75,7 @@ typedef struct Symbol {
 	struct Access	*access;/* e.g., senders and receives of chan */
 	Lextok	*ini;	/* initial value, or chan-def */
 	Lextok	*Slst;	/* template for structure if struct */
+	struct Symbol	*mtype_name; /* if type == MTYPE else nil */
 	struct Symbol	*Snm;	/* name of the defining struct */
 	struct Symbol	*owner;	/* set for names of subfields in typedefs */
 	struct Symbol	*context; /* 0 if global, or procname */
@@ -86,6 +87,12 @@ typedef struct Ordered {	/* links all names in Symbol table */
 	struct Ordered	*next;
 } Ordered;
 
+typedef struct Mtypes_t {
+	char	*nm;	/* name of mtype, or "_unnamed_" */
+	Lextok	*mt;	/* the linked list of names */
+	struct Mtypes_t *nxt;	/* linked list of mtypes */
+} Mtypes_t;
+
 typedef struct Queue {
 	short	qid;		/* runtime q index */
 	int	qlen;		/* nr messages stored */
@@ -94,6 +101,7 @@ typedef struct Queue {
 	int	*fld_width;	/* type of each field */
 	int	*contents;	/* the values stored */
 	int	*stepnr;	/* depth when each msg was sent */
+	char	**mtp;		/* if mtype, name of list, else 0 */
 	struct Queue	*nxt;	/* linked list */
 } Queue;
 
@@ -273,7 +281,7 @@ Lextok	*rem_var(Symbol *, Lextok *, Symbol *, Lextok *);
 Lextok	*tail_add(Lextok *, Lextok *);
 Lextok	*return_statement(Lextok *);
 
-ProcList *ready(Symbol *, Lextok *, Sequence *, int, Lextok *, enum btypes);
+ProcList *mk_rdy(Symbol *, Lextok *, Sequence *, int, Lextok *, enum btypes);
 
 SeqList	*seqlist(Sequence *, SeqList *);
 Sequence *close_seq(int);
@@ -286,6 +294,7 @@ Symbol	*prep_inline(Symbol *, Lextok *);
 
 char	*put_inline(FILE *, char *);
 char	*emalloc(size_t);
+char	*erealloc(void*, size_t, size_t);
 long	Rand(void);
 
 int	any_oper(Lextok *, int);
@@ -366,7 +375,7 @@ void	dump_struct(Symbol *, char *, RunList *);
 void	dumpclaims(FILE *, int, char *);
 void	dumpglobals(void);
 void	dumplabels(void);
-void	dumplocal(RunList *);
+void	dumplocal(RunList *, int);
 void	dumpsrc(int, int);
 void	fatal(char *, char *);
 void	fix_dest(Symbol *, Symbol *);
@@ -411,9 +420,9 @@ void	runnable(ProcList *, int, int);
 void	sched(void);
 void	setaccess(Symbol *, Symbol *, int, int);
 void	set_lab(Symbol *, Element *);
-void	setmtype(Lextok *);
+void	setmtype(Lextok *, Lextok *);
 void	setpname(Lextok *);
-void	setptype(Lextok *, int, Lextok *);
+void	setptype(Lextok *, Lextok *, int, Lextok *);
 void	setuname(Lextok *);
 void	setutype(Lextok *, Symbol *, Lextok *);
 void	setxus(Lextok *, int);

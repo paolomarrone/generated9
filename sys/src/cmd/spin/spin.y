@@ -13,6 +13,7 @@
 #include <unistd.h>
 #endif
 #include <stdarg.h>
+#include <stdlib.h>
 
 #define YYMAXDEPTH	20000	/* default is 10000 */
 #define YYDEBUG		0
@@ -35,6 +36,7 @@ extern  int	u_sync, u_async, dumptab, scope_level;
 extern	int	initialization_ok;
 extern	short	has_sorted, has_random, has_enabled, has_pcvalue, has_np, has_priority;
 extern	short	has_code, has_state, has_ltl, has_io;
+extern	void	check_mtypes(Lextok *, Lextok *);
 extern	void	count_runs(Lextok *);
 extern	void	no_internals(Lextok *);
 extern	void	any_runs(Lextok *);
@@ -126,7 +128,7 @@ r_par	: ')'		{ par_cnt--; }
 
 proc	: inst		/* optional instantiator */
 	  proctype NAME	{ 
-			  setptype($3, PROCTYPE, ZN);
+			  setptype(ZN, $3, PROCTYPE, ZN);
 			  setpname($3);
 			  context = $3->sym;
 			  context->ini = $2; /* linenr and file */
@@ -142,16 +144,16 @@ proc	: inst		/* optional instantiator */
 	  body		{ ProcList *rl;
 			  if ($1 != ZN && $1->val > 0)
 			  {	int j;
-				rl = ready($3->sym, $6, $11->sq, $2->val, $10, A_PROC);
+				rl = mk_rdy($3->sym, $6, $11->sq, $2->val, $10, A_PROC);
 			  	for (j = 0; j < $1->val; j++)
 				{	runnable(rl, $9?$9->val:1, 1);
-				announce(":root:");
+					announce(":root:");
 				}
 				if (dumptab) $3->sym->ini = $1;
 			  } else
-			  {	rl = ready($3->sym, $6, $11->sq, $2->val, $10, P_PROC);
+			  {	rl = mk_rdy($3->sym, $6, $11->sq, $2->val, $10, P_PROC);
 			  }
-			  if (rl && has_ini == 1)	/* global initializations, unsafe */
+			  if (rl && has_ini == 1) /* global initializations, unsafe */
 			  {	/* printf("proctype %s has initialized data\n",
 					$3->sym->name);
 				 */
@@ -189,7 +191,7 @@ inst	: /* empty */	{ $$ = ZN; }
 init	: INIT		{ context = $1->sym; }
 	  Opt_priority
 	  body		{ ProcList *rl;
-			  rl = ready(context, ZN, $4->sq, 0, ZN, I_PROC);
+			  rl = mk_rdy(context, ZN, $4->sq, 0, ZN, I_PROC);
 			  runnable(rl, $3?$3->val:1, 1);
 			  announce(":root:");
 			  context = ZS;
@@ -216,7 +218,7 @@ claim	: CLAIM	optname	{ if ($2 != ZN)
 			  }
 			  claimproc = $1->sym->name;
 			}
-	  body		{ (void) ready($1->sym, ZN, $4->sq, 0, ZN, N_CLAIM);
+	  body		{ (void) mk_rdy($1->sym, ZN, $4->sq, 0, ZN, N_CLAIM);
         		  context = ZS;
         		}
 	;
@@ -247,9 +249,9 @@ events : TRACE		{ context = $1->sym;
 			}
 	  body		{
 			  if (strcmp($1->sym->name, ":trace:") == 0)
-			  {	(void) ready($1->sym, ZN, $3->sq, 0, ZN, E_TRACE);
+			  {	(void) mk_rdy($1->sym, ZN, $3->sq, 0, ZN, E_TRACE);
 			  } else
-			  {	(void) ready($1->sym, ZN, $3->sq, 0, ZN, N_TRACE);
+			  {	(void) mk_rdy($1->sym, ZN, $3->sq, 0, ZN, N_TRACE);
 			  }
         		  context = ZS;
 			  inEventMap--;
@@ -364,13 +366,13 @@ sequence: step			{ if ($1) add_seq($1); }
 step    : one_decl		{ $$ = ZN; }
 	| XU vref_lst		{ setxus($2, $1->val); $$ = ZN; }
 	| NAME ':' one_decl	{ fatal("label preceding declaration,", (char *)0); }
-	| NAME ':' XU		{ fatal("label predecing xr/xs claim,", 0); }
+	| NAME ':' XU		{ fatal("label preceding xr/xs claim,", 0); }
 	| stmnt			{ $$ = $1; }
 	| stmnt UNLESS		{ if ($1->ntyp == DO) { safe_break(); } }
 	  stmnt			{ if ($1->ntyp == DO) { restore_break(); }
 				  $$ = do_unless($1, $4);
 				}
-	| error			{ printf("Not a Step\n"); }
+	| error
 	;
 
 vis	: /* empty */		{ $$ = ZN; }
@@ -379,12 +381,19 @@ vis	: /* empty */		{ $$ = ZN; }
 	| ISLOCAL		{ $$ = $1; }
 	;
 
-asgn:	/* empty */
-	| ASGN
+asgn	: /* empty */		{ $$ = ZN; }
+	| ':' NAME ASGN		{ $$ = $2; /* mtype decl */ }
+	| ASGN			{ $$ = ZN; /* mtype decl */ }
 	;
 
-one_decl: vis TYPE var_list	{ setptype($3, $2->val, $1);
-				  $$ = $3;
+osubt	: /* empty */		{ $$ = ZN; }
+	| ':' NAME		{ $$ = $2; }
+	;
+
+one_decl: vis TYPE osubt var_list {
+				  setptype($3, $4, $2->val, $1);
+				  $4->val = $2->val;
+				  $$ = $4;
 				}
 	| vis UNAME var_list	{ setutype($3, $2->sym, $1);
 				  $$ = expand($3, Expand_Ok);
@@ -392,7 +401,7 @@ one_decl: vis TYPE var_list	{ setptype($3, $2->val, $1);
 	| vis TYPE asgn '{' nlst '}' {
 				  if ($2->val != MTYPE)
 					fatal("malformed declaration", 0);
-				  setmtype($5);
+				  setmtype($3, $5);
 				  if ($1)
 					non_fatal("cannot %s mtype (ignored)",
 						$1->sym->name);
@@ -435,7 +444,7 @@ ivar    : vardcl           	{ $$ = $1;
 					add_seq(xz);
 				  }
 				}
-	| vardcl ASGN '{' c_list '}'	{
+	| vardcl ASGN '{' c_list '}'	{	/* array initialization */
 				  if (!$1->sym->isarray)
 					fatal("%s must be an array", $1->sym->name);
 				  $$ = $1;
@@ -448,7 +457,7 @@ ivar    : vardcl           	{ $$ = $1;
 					add_seq(nn(zx, ASGN, zx, $4));
 				  }
 				}
-	| vardcl ASGN expr   	{ $$ = $1;
+	| vardcl ASGN expr   	{ $$ = $1;	/* initialized scalar */
 				  $1->sym->ini = $3;
 				  if ($3->ntyp == CONST
 				  || ($3->ntyp == NAME && $3->sym->context))
@@ -463,12 +472,19 @@ ivar    : vardcl           	{ $$ = $1;
 				  nochan_manip($1, $3, 0);
 				  no_internals($1);
 				  if (!initialization_ok)
-				  {	Lextok *zx = nn(ZN, NAME, ZN, ZN);
-					zx->sym = $1->sym;
-					add_seq(nn(zx, ASGN, zx, $3));
-				  }
+				  {	if ($1->sym->isarray)
+					{	fprintf(stderr, "warning: %s:%d initialization of %s[] ",
+							$1->fn->name, $1->ln,
+							$1->sym->name);
+						fprintf(stderr, "could fail if placed here\n");
+					} else
+					{	Lextok *zx = nn(ZN, NAME, ZN, ZN);
+						zx->sym = $1->sym;
+						add_seq(nn(zx, ASGN, zx, $3));
+						$1->sym->ini = 0;	/* Patrick Trentlin */
+				  }	}
 				}
-	| vardcl ASGN ch_init	{ $1->sym->ini = $3;
+	| vardcl ASGN ch_init	{ $1->sym->ini = $3;	/* channel declaration */
 				  $$ = $1; has_ini = 1;
 				  if (!initialization_ok)
 				  {	non_fatal(PART1 "'%s'" PART2, $1->sym->name);
@@ -505,12 +521,13 @@ vardcl  : NAME  		{ $1->sym->nel = 1; $$ = $1; }
 					$$ = nn(ZN, CONST, ZN, ZN);
 					fprintf(stderr, "spin: %s:%d, warning: '%s' in array bound ",
 						$1->fn->name, $1->ln, $3->sym->name);
-					if ($3->sym->ini->val > 0)
+					if ($3->sym->ini
+					&&  $3->sym->ini->val > 0)
 					{	fprintf(stderr, "evaluated as %d\n", $3->sym->ini->val);
 						$$->val = $3->sym->ini->val;
 					} else
-					{	fprintf(stderr, "evaluated as 8 by default (to avoid zero)\n");
-						$$->val = 8;
+					{	fprintf(stderr, "evaluated as 1 by default (to avoid zero)\n");
+						$$->val = 1;
 					}
 					$1->sym->nel = $$->val;
 					$1->sym->isarray = 1;
@@ -522,7 +539,7 @@ varref	: cmpnd			{ $$ = mk_explicit($1, Expand_Ok, NAME); }
 	;
 
 pfld	: NAME			{ $$ = nn($1, NAME, ZN, ZN);
-				  if ($1->sym->isarray && !in_for)
+				  if ($1->sym->isarray && !in_for && !IArgs)
 				  {	non_fatal("missing array index for '%s'",
 						$1->sym->name);
 				  }
@@ -565,7 +582,8 @@ for_pre : FOR l_par		{ in_for = 1; }
 				}
 	;
 
-for_post: '{' sequence OS '}' ;
+for_post: '{' sequence OS '}'
+	| SEMI '{' sequence OS '}'
 
 Special : varref RCV		{ Expand_Ok++; }
 	  rargs			{ Expand_Ok--; has_io++;
@@ -638,7 +656,7 @@ Special : varref RCV		{ Expand_Ok++; }
 				}
 	;
 
-Stmnt	: varref ASGN full_expr	{ $$ = nn($1, ASGN, $1, $3);
+Stmnt	: varref ASGN full_expr	{ $$ = nn($1, ASGN, $1, $3);	/* assignment */
 				  trackvar($1, $3);
 				  nochan_manip($1, $3, 0);
 				  no_internals($1);
@@ -724,7 +742,7 @@ Stmnt	: varref ASGN full_expr	{ $$ = nn($1, ASGN, $1, $3);
 				}
 	  Stmnt			{ $$ = $7; }
 
-	| varref ASGN INAME	{ IArgs++; }
+	| varref ASGN INAME	{ IArgs++; /* inline call */ }
 	  l_par args r_par	{ initialization_ok = 0;
 				  pickup_inline($3->sym, $6, $1);
 				  IArgs--;
@@ -767,8 +785,18 @@ const_expr:	CONST			{ $$ = $1; }
 	| const_expr '+' const_expr	{ $$ = $1; $$->val = $1->val + $3->val; }
 	| const_expr '-' const_expr	{ $$ = $1; $$->val = $1->val - $3->val; }
 	| const_expr '*' const_expr	{ $$ = $1; $$->val = $1->val * $3->val; }
-	| const_expr '/' const_expr	{ $$ = $1; $$->val = $1->val / $3->val; }
-	| const_expr '%' const_expr	{ $$ = $1; $$->val = $1->val % $3->val; }
+	| const_expr '/' const_expr	{ $$ = $1;
+					  if ($3->val == 0)
+					  { fatal("division by zero", (char *) 0);
+					  }
+					  $$->val = $1->val / $3->val;
+					}
+	| const_expr '%' const_expr	{ $$ = $1;
+					  if ($3->val == 0)
+					  { fatal("attempt to take modulo of zero", (char *) 0);
+					  }
+					  $$->val = $1->val % $3->val;
+					}
 	;
 
 expr    : l_par expr r_par		{ $$ = $2; }
@@ -801,8 +829,7 @@ expr    : l_par expr r_par		{ $$ = $2; }
 
 	| RUN aname		{ Expand_Ok++;
 				  if (!context)
-				   fatal("used 'run' outside proctype",
-					(char *) 0);
+				   fatal("used 'run' outside proctype", (char *) 0);
 				}
 	  l_par args r_par
 	  Opt_priority		{ Expand_Ok--;
@@ -826,6 +853,7 @@ expr    : l_par expr r_par		{ $$ = $2; }
 	| cexpr			{ $$ = $1; }
 	| CONST 		{ $$ = nn(ZN,CONST,ZN,ZN);
 				  $$->ismtyp = $1->ismtyp;
+				  $$->sym = $1->sym;
 				  $$->val = $1->val;
 				}
 	| TIMEOUT		{ $$ = nn(ZN,TIMEOUT, ZN, ZN); }
@@ -849,7 +877,7 @@ Opt_priority:	/* none */	{ $$ = ZN; }
 	;
 
 full_expr:	expr		{ $$ = $1; }
-	| Expr		{ $$ = $1; }
+	| Expr			{ $$ = $1; }
 	;
 
 ltl_expr: expr UNTIL expr	{ $$ = nn(ZN, UNTIL,   $1, $3); }
@@ -857,9 +885,8 @@ ltl_expr: expr UNTIL expr	{ $$ = nn(ZN, UNTIL,   $1, $3); }
 	| expr WEAK_UNTIL expr	{ $$ = nn(ZN, ALWAYS, $1, ZN);
 				  $$ = nn(ZN, OR, $$, nn(ZN, UNTIL, $1, $3));
 				}
-	| expr IMPLIES expr	{
-				$$ = nn(ZN, '!', $1, ZN);
-				$$ = nn(ZN, OR,  $$, $3);
+	| expr IMPLIES expr	{ $$ = nn(ZN, '!', $1, ZN);
+				  $$ = nn(ZN, OR,  $$, $3);
 				}
 	| expr EQUIV expr	{ $$ = nn(ZN, EQUIV,   $1, $3); }
 	| NEXT expr       %prec NEG { $$ = nn(ZN, NEXT,  $2, ZN); }
@@ -869,7 +896,7 @@ ltl_expr: expr UNTIL expr	{ $$ = nn(ZN, UNTIL,   $1, $3); }
 
 	/* an Expr cannot be negated - to protect Probe expressions */
 Expr	: Probe			{ $$ = $1; }
-	| l_par Expr r_par		{ $$ = $2; }
+	| l_par Expr r_par	{ $$ = $2; }
 	| Expr AND Expr		{ $$ = nn(ZN, AND, $1, $3); }
 	| Expr AND expr		{ $$ = nn(ZN, AND, $1, $3); }
 	| expr AND Expr		{ $$ = nn(ZN, AND, $1, $3); }
@@ -885,20 +912,28 @@ Probe	: FULL l_par varref r_par	{ $$ = nn($3,  FULL, $3, ZN); }
 	;
 
 Opt_enabler:	/* none */	{ $$ = ZN; }
-	| PROVIDED l_par full_expr r_par	{ if (!proper_enabler($3))
-				  {	non_fatal("invalid PROVIDED clause",
-						(char *)0);
-					$$ = ZN;
-				  } else
-					$$ = $3;
+	| PROVIDED l_par full_expr r_par {
+				   if (!proper_enabler($3))
+				   { non_fatal("invalid PROVIDED clause", (char *)0);
+				     $$ = ZN;
+				   } else
+				   { $$ = $3;
+				 } }
+	| PROVIDED error	 { $$ = ZN;
+				   non_fatal("usage: provided ( ..expr.. )", (char *)0);
 				 }
-	| PROVIDED error	{ $$ = ZN;
-				  non_fatal("usage: provided ( ..expr.. )",
-					(char *)0);
-				}
 	;
 
-basetype: TYPE			{ $$->sym = ZS;
+oname	: /* empty */		{ $$ = ZN; }
+	| ':' NAME		{ $$ = $2; }
+	;
+
+basetype: TYPE oname		{ if ($2)
+				  {	if ($1->val != MTYPE)
+					{	explain($1->val);
+						fatal("unexpected type", (char *) 0);
+				  }	}
+				  $$->sym = $2 ? $2->sym : ZS;
 				  $$->val = $1->val;
 				  if ($$->val == UNSIGNED)
 				  fatal("unsigned cannot be used as mesg type", 0);
@@ -950,6 +985,7 @@ rarg	: varref		{ $$ = $1; trackvar($1, $1);
 				  trapwonly($1 /*, "eval rarg" */); }
 	| CONST 		{ $$ = nn(ZN,CONST,ZN,ZN);
 				  $$->ismtyp = $1->ismtyp;
+				  $$->sym = $1->sym;
 				  $$->val = $1->val;
 				}
 	| '-' CONST %prec UMIN	{ $$ = nn(ZN,CONST,ZN,ZN);
@@ -1037,11 +1073,15 @@ recursive(FILE *fd, Lextok *n)
 	}
 }
 
+#ifdef __MINGW32__
+extern ssize_t getline(char **, size_t *, FILE *); /* see main.c */
+#endif
+
 static Lextok *
 ltl_to_string(Lextok *n)
 {	Lextok *m = nn(ZN, 0, ZN, ZN);
-	char *retval;
-	char ltl_formula[2048];
+	ssize_t retval;
+	char *ltl_formula = NULL;
 	FILE *tf = fopen(TMP_FILE1, "w+"); /* tmpfile() fails on Windows 7 */
 
 	/* convert the parsed ltl to a string
@@ -1060,21 +1100,23 @@ ltl_to_string(Lextok *n)
 	dont_simplify = 0;
 	(void) fseek(tf, 0L, SEEK_SET);
 
-	memset(ltl_formula, 0, sizeof(ltl_formula));
-	retval = fgets(ltl_formula, sizeof(ltl_formula), tf);
+	size_t linebuffsize = 0;
+	retval = getline(&ltl_formula, &linebuffsize, tf);
 	fclose(tf);
 
 	(void) unlink(TMP_FILE1);
 
 	if (!retval)
-	{	printf("%p\n", retval);
+	{	printf("%ld\n", (long int) retval);
 		fatal("could not translate ltl ltl_formula", 0);
 	}
 
 	if (1) printf("ltl %s: %s\n", ltl_name, ltl_formula);
 
 	m->sym = lookup(ltl_formula);
-
+#ifndef __MINGW32__
+	free(ltl_formula);
+#endif
 	return m;
 }
 
