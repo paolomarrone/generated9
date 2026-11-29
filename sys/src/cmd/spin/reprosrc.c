@@ -14,7 +14,7 @@
 static int indent = 1;
 
 extern YYSTYPE yylval;
-extern ProcList	*rdy;
+extern ProcList	*ready;
 static void repro_seq(Sequence *);
 
 void
@@ -131,7 +131,7 @@ repro_proc(ProcList *p)
 void
 repro_src(void)
 {
-	repro_proc(rdy);
+	repro_proc(ready);
 }
 
 static int in_decl;
@@ -198,6 +198,7 @@ blip(int n, char *b)
 	case EQ:	sprintf(mtxt, "=="); break;
 	case EVAL:	sprintf(mtxt, "eval"); break;
 	case FI:	sprintf(mtxt, "fi"); break;
+	case FOR:	sprintf(mtxt, "for"); break;
 	case FULL:	sprintf(mtxt, "full"); break;
 	case GE:	sprintf(mtxt, ">="); break;
 	case GET_P:	sprintf(mtxt, "get_priority"); break;
@@ -258,6 +259,7 @@ blip(int n, char *b)
 	case PRIORITY:	sprintf(mtxt, "priority"); break;
 	case PROCTYPE:	sprintf(mtxt, "proctype"); break;
 	case PROVIDED:	sprintf(mtxt, "provided"); break;
+	case RETURN:	sprintf(mtxt, "return"); break;
 	case RCV:	sprintf(mtxt, "?"); break;
 	case R_RCV:	sprintf(mtxt, "??"); break;
 	case RSHIFT:	sprintf(mtxt, ">>"); break;
@@ -274,7 +276,7 @@ blip(int n, char *b)
 	case STRING:	sprintf(mtxt, "%s", yylval->sym->name); break;
 
 	case TRACE:	sprintf(mtxt, "trace"); break;
-	case TIMEOUT:	sprintf(mtxt, "timeout"); break;
+	case TIMEOUT:	sprintf(mtxt, "(timeout)"); break;
 	case TYPEDEF:	sprintf(mtxt, "typedef"); break;
 	case UMIN:	sprintf(mtxt, "-"); break;
 	case UNLESS:	sprintf(mtxt, "unless"); break;
@@ -359,6 +361,8 @@ pretty_print(void)
 		&&  (c != '>' || lastc != '<')
 		&&  (c != GT || lastc != LT)
 		&&  c != '@' && lastc != '@'
+		&& (lastc != '(' || c != ')')
+		&& (lastc != '/' || c != '/')
 		&&  c != DO && c != OD && c != IF && c != FI
 		&&  c != SEP && strlen(buf) > 0)
 			strcat(buf, " ");
@@ -374,7 +378,7 @@ pretty_print(void)
 			indent++;
 		}
 
-		if (c == '}' || c == BREAK || c == SEMI
+		if (c == '}' || c == BREAK || c == SEMI || c == ELSE
 		|| (c == ':' && lastc == NAME))
 		{	purge(buf);
 		}

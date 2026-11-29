@@ -17,10 +17,10 @@ extern char	CurScope[MAXSCOPESZ];
 
 Symbol	*context = ZS;
 Ordered	*all_names = (Ordered *)0;
-int	Nid = 0;
+int	Nid_nr = 0;
 
-Lextok *Mtype = (Lextok *) 0;
-Lextok *runstmnts = ZN;
+Mtypes_t	*Mtypes;
+Lextok		*runstmnts = ZN;
 
 static Ordered	*last_name = (Ordered *)0;
 static Symbol	*symtab[Nhash+1];
@@ -119,7 +119,6 @@ lookup(char *s)
 		&&  samename(sp->owner, owner))
 		{	return sp;		/* global */
 	}	}
-
 	sp = (Symbol *) emalloc(sizeof(Symbol));
 	sp->name = (char *) emalloc(strlen(s) + 1);
 	strcpy(sp->name, s);
@@ -231,7 +230,7 @@ trackchanuse(Lextok *m, Lextok *w, int t)
 }
 
 void
-setptype(Lextok *n, int t, Lextok *vis)	/* predefined types */
+setptype(Lextok *mtype_name, Lextok *n, int t, Lextok *vis)	/* predefined types */
 {	int oln = lineno, cnt = 1; extern int Expand_Ok;
 
 	while (n)
@@ -242,11 +241,31 @@ setptype(Lextok *n, int t, Lextok *vis)	/* predefined types */
 		}
 		n->sym->type = (short) t;
 
+		if (mtype_name && t != MTYPE)
+		{	lineno = n->ln; Fname = n->fn;
+			fatal("missing semi-colon after '%s'?",
+				mtype_name->sym->name);
+			lineno = oln;
+		}
+
+		if (mtype_name && n->sym->mtype_name
+		&& strcmp(mtype_name->sym->name, n->sym->mtype_name->name) != 0)
+		{	fprintf(stderr, "spin: %s:%d, Error: '%s' is type '%s' but assigned type '%s'\n",
+				n->fn->name, n->ln,
+				n->sym->name,
+				mtype_name->sym->name,
+				n->sym->mtype_name->name);
+			non_fatal("type error", (char *) 0);
+		}
+
+		n->sym->mtype_name = mtype_name?mtype_name->sym:0; /* if mtype, else 0 */
+
 		if (Expand_Ok)
 		{	n->sym->hidden |= (4|8|16); /* formal par */
 			if (t == CHAN)
 			setaccess(n->sym, ZS, cnt, 'F');
 		}
+
 		if (t == UNSIGNED)
 		{	if (n->sym->nbits < 0 || n->sym->nbits >= 32)
 			fatal("(%s) has invalid width-field", n->sym->name);
@@ -258,6 +277,7 @@ setptype(Lextok *n, int t, Lextok *vis)	/* predefined types */
 		{	non_fatal("(%s) only an unsigned can have width-field",
 				n->sym->name);
 		}
+
 		if (vis)
 		{	if (strncmp(vis->sym->name, ":hide:", (size_t) 6) == 0)
 			{	n->sym->hidden |= 1;
@@ -271,9 +291,10 @@ setptype(Lextok *n, int t, Lextok *vis)	/* predefined types */
 			{	n->sym->hidden |= 64;
 			}
 		}
+
 		if (t == CHAN)
-			n->sym->Nid = ++Nid;
-		else
+		{	n->sym->Nid = ++Nid_nr;
+		} else
 		{	n->sym->Nid = 0;
 			if (n->sym->ini
 			&&  n->sym->ini->ntyp == CHAN)
@@ -281,13 +302,14 @@ setptype(Lextok *n, int t, Lextok *vis)	/* predefined types */
 				lineno = n->ln;
 				fatal("chan initializer for non-channel %s",
 				n->sym->name);
-			}
-		}
+		}	}
+
 		if (n->sym->nel <= 0)
-		{ lineno = n->ln; Fname = n->fn;
-		  non_fatal("bad array size for '%s'", n->sym->name);
-		  lineno = oln;
+		{	lineno = n->ln; Fname = n->fn;
+			non_fatal("bad array size for '%s'", n->sym->name);
+			lineno = oln;
 		}
+
 		n = n->rgt; cnt++;
 	}
 }
@@ -363,18 +385,45 @@ setxus(Lextok *p, int t)
 	}
 }
 
+Lextok **
+find_mtype_list(const char *s)
+{	Mtypes_t *lst;
+
+	for (lst = Mtypes; lst; lst = lst->nxt)
+	{	if (strcmp(lst->nm, s) == 0)
+		{	return &(lst->mt);
+	}	}
+	/* not found, create it */
+	lst = (Mtypes_t *) emalloc(sizeof(Mtypes_t));
+	lst->nm = (char *) emalloc(strlen(s)+1);
+	strcpy(lst->nm, s);
+	lst->nxt = Mtypes;
+	Mtypes = lst;
+	return &(lst->mt);
+}
+
 void
-setmtype(Lextok *m)
-{	Lextok *n;
+setmtype(Lextok *mtype_name, Lextok *m)
+{	Lextok **mtl;	/* mtype list */
+	Lextok *n, *Mtype;
 	int cnt, oln = lineno;
+	char *s = "_unnamed_";
 
 	if (m) { lineno = m->ln; Fname = m->fn; }
 
+	if (mtype_name && mtype_name->sym)
+	{	s = mtype_name->sym->name;
+	}
+
+	mtl = find_mtype_list(s);
+	Mtype = *mtl;
+
 	if (!Mtype)
-		Mtype = m;
-	else
+	{	*mtl = Mtype = m;
+	} else
 	{	for (n = Mtype; n->rgt; n = n->rgt)
-			;
+		{	;
+		}
 		n->rgt = m;	/* concatenate */
 	}
 
@@ -383,7 +432,6 @@ setmtype(Lextok *m)
 		||   n->lft->ntyp != NAME
 		||   n->lft->lft)	/* indexed variable */
 			fatal("bad mtype definition", (char *)0);
-
 		/* label the name */
 		if (n->lft->sym->type != MTYPE)
 		{	n->lft->sym->hidden |= 128;	/* is used */
@@ -391,24 +439,58 @@ setmtype(Lextok *m)
 			n->lft->sym->ini = nn(ZN,CONST,ZN,ZN);
 			n->lft->sym->ini->val = cnt;
 		} else if (n->lft->sym->ini->val != cnt)
-			non_fatal("name %s appears twice in mtype declaration",
+		{	non_fatal("name %s appears twice in mtype declaration",
 				n->lft->sym->name);
-	}
+	}	}
+
 	lineno = oln;
 	if (cnt > 256)
-		fatal("too many mtype elements (>255)", (char *)0);
+	{	fatal("too many mtype elements (>255)", (char *) 0);
+	}
+}
+
+char *
+which_mtype(const char *str) /* which mtype is str, 0 if not an mtype at all  */
+{	Mtypes_t *lst;
+	Lextok *n;
+
+	for (lst = Mtypes; lst; lst = lst->nxt)
+	for (n = lst->mt; n; n = n->rgt)
+	{	if (strcmp(str, n->lft->sym->name) == 0)
+		{	return lst->nm;
+	}	}
+
+	return (char *) 0;
+}
+
+char *
+which_mtype_val(const int v) /* which mtype is v, 0 if not an mtype at all  */
+{	Mtypes_t *lst;
+	Lextok *n;
+
+	for (lst = Mtypes; lst; lst = lst->nxt)
+	for (n = lst->mt; n; n = n->rgt)
+	{	if (v == n->lft->sym->ini->val)
+		{	return lst->nm;
+	}	}
+	return (char *) 0;
 }
 
 int
 ismtype(char *str)	/* name to number */
-{	Lextok *n;
-	int cnt = 1;
+{	Mtypes_t *lst;
+	Lextok *n;
+	int cnt;
 
-	for (n = Mtype; n; n = n->rgt)
-	{	if (strcmp(str, n->lft->sym->name) == 0)
-			return cnt;
-		cnt++;
-	}
+	for (lst = Mtypes; lst; lst = lst->nxt)
+	{	cnt = 1;
+		for (n = lst->mt; n; n = n->rgt)
+		{	if (strcmp(str, n->lft->sym->name) == 0)
+			{	return cnt;
+			}
+			cnt++;
+	}	}
+
 	return 0;
 }
 
@@ -518,7 +600,7 @@ chname(Symbol *sp)
 	printf("\t");
 }
 
-static struct X {
+static struct X_lkp {
 	int typ; char *nm;
 } xx[] = {
 	{ 'A', "exported as run parameter" },
@@ -547,11 +629,16 @@ chan_check(Symbol *sp)
 		return;
 report:
 	chname(sp);
-	for (i = d = 0; i < (int) (sizeof(xx)/sizeof(struct X)); i++)
+	for (i = d = 0; i < (int) (sizeof(xx)/sizeof(struct X_lkp)); i++)
 	{	b = 0;
 		for (a = sp->access; a; a = a->lnk)
-			if (a->typ == xx[i].typ) b++;
-		if (b == 0) continue; d++;
+		{	if (a->typ == xx[i].typ)
+			{	b++;
+		}	}
+		if (b == 0)
+		{	continue;
+		}
+		d++;
 		printf("\n\t%s by: ", xx[i].nm);
 		for (a = sp->access; a; a = a->lnk)
 		  if (a->typ == xx[i].typ)
