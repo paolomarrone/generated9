@@ -27,7 +27,7 @@ were consulted but not imported.
 ## u9fs
 
 The 34 original files in [u9fs](sys/src/cmd/unix/u9fs) were imported unchanged
-from that same rsc/plan9 revision. Local permission fixes are recorded in
+from that same rsc/plan9 revision. Local changes are recorded in
 [UPSTREAM](sys/src/cmd/unix/u9fs/UPSTREAM). See also
 [LICENSE](sys/src/cmd/unix/u9fs/LICENSE). The required permission notice:
 

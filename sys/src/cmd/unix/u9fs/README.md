@@ -1,6 +1,6 @@
 *U9fs* serves the Plan 9 protocol 9P from user-space on other operating systems.
 
-It requires POSIX.1-2008 faccessat with AT_EACCESS, as on Linux and macOS.
+It requires POSIX.1-2008 dirfd and faccessat with AT_EACCESS, as on Linux and macOS.
 Currently, it must first be compiled. See the comments at the top of the makefile
 for a few special instructions. Ordinarily, you should be able to type:
 

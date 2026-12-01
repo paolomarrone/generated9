@@ -899,6 +899,7 @@ void
 rstat(Fcall *rx, Fcall *tx)
 {
 	char *e;
+	int fd;
 	Fid *fid;
 	Dir d;
 
@@ -907,7 +908,15 @@ rstat(Fcall *rx, Fcall *tx)
 		return;
 	}
 
-	if(fidstat(fid, &e) < 0){
+	if(fid->dir || fid->fd >= 0){
+		fd = fid->dir ? dirfd(fid->dir) : fid->fd;
+		if(fstat(fd, &fid->st) < 0){
+			seterror(tx, strerror(errno));
+			return;
+		}
+		if(fid->dir)
+			fid->st.st_size = 0;
+	}else if(fidstat(fid, &e) < 0){
 		seterror(tx, e);
 		return;
 	}

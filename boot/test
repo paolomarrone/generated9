@@ -57,6 +57,27 @@ def main():
             (scratch / "hello.c").write_text('''#include <u.h>
 #include <libc.h>
 
+static void
+checkfid(char *name, ulong mode)
+{
+	Dir *old, *st;
+	int fd, newfd;
+
+	fd = create(name, OREAD, mode);
+	if(fd < 0 || (old = dirfstat(fd)) == nil || remove(name) < 0)
+		sysfatal("remove open %s: %r", name);
+	newfd = create(name, OREAD, mode);
+	if(newfd < 0)
+		sysfatal("recreate %s: %r", name);
+	close(newfd);
+	st = dirfstat(fd);
+	if(st == nil || st->qid.path != old->qid.path)
+		sysfatal("stat lost open %s", name);
+	free(st);
+	free(old);
+	close(fd);
+}
+
 void
 main(void)
 {
@@ -70,6 +91,9 @@ main(void)
 		sysfatal("executable failed AEXEC: %r");
 	if(open("input", OEXEC|OTRUNC) >= 0)
 		sysfatal("non-executable input opened with OEXEC|OTRUNC");
+
+	checkfid("held", 0600);
+	checkfid("helddir", DMDIR|0700);
 
 	if(create("exclusive", ORDWR, DMEXCL|0600) >= 0)
 		sysfatal("exclusive create succeeded");
