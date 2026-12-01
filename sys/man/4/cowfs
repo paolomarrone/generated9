@@ -1,0 +1,49 @@
+.TH COWFS 4
+.SH NAME
+cowfs \- temporary copy-on-write view of a directory
+.SH SYNOPSIS
+.B cowfs
+.I directory
+.SH DESCRIPTION
+.I Cowfs
+mounts a writable view of
+.I directory
+over itself.
+Writes and changes to a regular file's metadata copy it into memory.
+Removing a name hides it in the view.
+Open files survive renames and removals.
+The changes disappear when the last reference to the mount is closed.
+.PP
+Changes in the source remain visible for untouched files and names.
+Keep source directories in place while the view is mounted.
+Directories renamed in the view retain their original children.
+.PP
+The invoking user owns the files in the view.
+Source files retain their permission bits and are read as that user.
+.SH EXAMPLE
+Build a private copy of the amd64 shell in a window.
+.EX
+rfork n
+cowfs /sys/src
+cd /sys/src/cmd/rc
+mk clean
+mk
+\&./6.out
+.EE
+.PP
+.I Mk install
+would write outside the mount to
+.BR /amd64/bin .
+.SH SOURCE
+.B /sys/src/cmd/cowfs
+.SH SEE ALSO
+.IR bind (1),
+.IR rc (1),
+.IR gefs (4),
+.IR ramfs (4)
+.SH LIMITATIONS
+.I Cowfs
+serves ordinary files and directories.
+Private files must be smaller than 2 GiB and occupy their full length in memory,
+including holes.
+Source names for the same file have independent copies.

@@ -1,0 +1,23 @@
+#!/bin/rc
+rfork n
+ramfs -m /tmp || exit $status
+mkdir /tmp/src /tmp/src/sub || exit $status
+echo -n lower >/tmp/src/base || exit $status
+echo child >/tmp/src/sub/file || exit $status
+@{
+	rfork n
+	../$O.out /tmp/src || exit $status
+	./$O.files /tmp/src || exit $status
+	echo outer >/tmp/src/other || exit $status
+	@{
+		rfork n
+		../$O.out /tmp/src || exit $status
+		echo inner >/tmp/src/other || exit $status
+		~ `{cat /tmp/src/other} inner || exit 'inner write lost'
+	} || exit $status
+	~ `{cat /tmp/src/other} outer || exit 'inner write leaked'
+} <>[3]/tmp/src/base || exit $status
+~ `{cat /tmp/src/base} live! && ~ `{cat /tmp/src/sub/file} child || exit 'source changed'
+names=`{ls /tmp/src}
+~ $#names 2 && ~ $names(1) /tmp/src/base && ~ $names(2) /tmp/src/sub || exit 'source names changed'
+exit ''

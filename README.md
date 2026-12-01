@@ -15,6 +15,7 @@ Meanwhile, this is where we differ now:
 - [Diskless QEMU boot](boot/README.md), with the writable checkout served as
   the guest's root filesystem over 9P. Adapted from
   [Russ Cox's Plan 9 tree](https://github.com/rsc/plan9).
+- [cowfs](sys/man/4/cowfs), a temporary copy-on-write view of a directory.
 - [Multicore vmx](sys/src/cmd/vmx/README), with xAPIC/x2APIC, improved TSC and
   scheduling, VirGL graphics and VirtIO audio output. Tested with
   [Void Linux, Xfce and Firefox](boot/VOID.md) running inside generated9.

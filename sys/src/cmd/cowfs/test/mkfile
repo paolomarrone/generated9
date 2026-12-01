@@ -1,0 +1,7 @@
+</$objtype/mkfile
+
+TEST=view
+
+</sys/src/cmd/mktest
+
+view.test: $O.files
