@@ -27,13 +27,14 @@ runebreak.$O: runebreakdata
 
 UCD=\
 	/lib/ucd/CompositionExclusions.txt\
+	/lib/ucd/DerivedCoreProperties.txt\
 	/lib/ucd/DerivedNormalizationProps.txt\
 	/lib/ucd/GraphemeBreakProperty.txt\
 	/lib/ucd/UnicodeData.txt\
 	/lib/ucd/WordBreakProperty.txt\
 	/lib/ucd/emoji-data.txt\
 
-$DATA:	$UCD
+$DATA:	mkrunetype.c $UCD
 	@{
 		eval `{grep '^[A-Z]' /$cputype/mkfile}
 		$CC $CFLAGS -o mkrunetype.$O mkrunetype.c
