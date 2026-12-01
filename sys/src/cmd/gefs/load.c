@@ -110,11 +110,17 @@ loadfs(char *dev)
 	for(i = 0; i < fs->narena; i++){
 		a = &fs->arenas[i];
 		loadarena(a, fs->arenabp[i]);
-		a->reserve = a->size / 1024;
+		/*
+		 * estimates: about 5% of disk size can end up
+		 * stuck in delete messages. This wasn't derived
+		 * rigorously, and probably needs adjustment.
+		 * TODO:
+		 *  1) reduce this with more eager deletion
+		 *  2) compute upper bound, don't estimate
+		 */
+		a->reserve = a->size / 20;
 		if(a->reserve < 512*KiB)
 			a->reserve = 512*KiB;
-		if(a->reserve > 8*MiB)
-			a->reserve = 8*MiB;
 	}
 	for(i = 0; i < fs->narena; i++){
 		a = &fs->arenas[i];

@@ -76,6 +76,10 @@ WordBreakTest.txt:
 GraphemeBreakTest.txt:
 	hget $URL^'auxiliary/'^$target > $target
 
+DerivedCoreProperties.txt:
+	# This file is large and we only need a small portion of it
+	hget $URL^/$target | sed -n '/Derived Property: Indic_Conjunct_Break/,$p' > $target
+
 txt:V: $TXT
 
 pdf:V: $PDF

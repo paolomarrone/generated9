@@ -441,6 +441,7 @@ if_seq(Lextok *n)
 	e->sub = s;
 	for (z = s; z; z = z->nxt)
 		add_el(t, z->this);	/* append target */
+
 	if (tok == DO)
 	{	add_el(t, cur_s->this); /* target upfront */
 		t = new_el(nn(n, BREAK, ZN, ZN)); /* break target */
@@ -859,6 +860,7 @@ make_atomic(Sequence *s, int added)
 #if 0
 static int depth = 0;
 void dump_sym(Symbol *, char *);
+void explain(int);
 
 void
 dump_lex(Lextok *t, char *s)
@@ -869,7 +871,7 @@ dump_lex(Lextok *t, char *s)
 	for (i = 0; i < depth; i++)
 		printf("\t");
 	explain(t->ntyp);
-	if (t->ntyp == NAME) printf(" %s ", t->sym->name);
+	if (t->ntyp == NAME || t->ntyp == TYPE) printf(" '%s' ", t->sym->name);
 	if (t->ntyp == CONST) printf(" %d ", t->val);
 	if (t->ntyp == STRUCT)
 	{	dump_sym(t->sym, "\n:Z:");
@@ -885,7 +887,7 @@ dump_lex(Lextok *t, char *s)
 void
 dump_sym(Symbol *z, char *s)
 {	int i;
-	char txt[64];
+//	char txt[64];
 	depth++;
 	printf(s);
 	for (i = 0; i < depth; i++)
@@ -897,11 +899,11 @@ dump_sym(Symbol *z, char *s)
 			if (z->ini->rgt->rgt
 			|| !z->ini->rgt->sym)
 			fatal("chan %s in for should have only one field (a typedef)", z->name);
-			printf(" -- %s %p -- ", z->ini->rgt->sym->name, z->ini->rgt->sym);
+			printf(" -- %s %p -- ", z->ini->rgt->sym->name, (void *) z->ini->rgt->sym);
 		}
 	} else if (z->type == STRUCT)
 	{	if (z->Snm)
-			printf(" == %s %p == ", z->Snm->name, z->Snm);
+			printf(" == %s %p == ", z->Snm->name, (void *) z->Snm);
 		else
 		{	if (z->Slst)
 				dump_lex(z->Slst, "\n:X:");
@@ -926,8 +928,8 @@ match_struct(Symbol *s, Symbol *t)
 	}
 	/* we already know that s is a STRUCT */
 	if (0)
-	{	printf("index type %s %p ==\n", s->Snm->name, s->Snm);
-		printf("chan type  %s %p --\n\n", t->ini->rgt->sym->name, t->ini->rgt->sym);
+	{	printf("index type %s %p ==\n", s->Snm->name, (void *) s->Snm);
+		printf("chan type  %s %p --\n\n", t->ini->rgt->sym->name, (void *) t->ini->rgt->sym);
 	}
 
 	return (s->Snm == t->ini->rgt->sym);
@@ -1018,12 +1020,24 @@ for_index(Lextok *a3, Lextok *a5)
 		in_for = 1;
 		return z3;
 	} else
-	{	if (a5->sym->isarray == 0
-		||  a5->sym->nel <= 0)
-		{	fatal("bad arrayname %s", a5->sym->name);
+	{	Lextok *leaf = a5;
+		if (leaf->sym->type == STRUCT)	// find leaf node, which should be an array
+		{	while (leaf->rgt
+			&&     leaf->rgt->ntyp == '.')
+			{	leaf = leaf->rgt;
+			}
+			leaf = leaf->lft;
+			// printf("%s %d\n", leaf->sym->name, leaf->sym->isarray);
+		}
+		if (!leaf)
+		{	fatal("unexpected type of for-loop", (char *) 0);
+		}
+		if (leaf->sym->isarray == 0
+		||  leaf->sym->nel <= 0)
+		{	fatal("bad arrayname %s", leaf->sym->name);
 		}
 		z1 = nn(ZN, CONST, ZN, ZN); z1->val = 0;
-		z2 = nn(ZN, CONST, ZN, ZN); z2->val = a5->sym->nel - 1;
+		z2 = nn(ZN, CONST, ZN, ZN); z2->val = leaf->sym->nel - 1;
 		for_setup(a3, z1, z2);
 		return a3;
 	}

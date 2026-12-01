@@ -13,7 +13,7 @@
 #include "spin.h"
 #include "y.tab.h"
 
-#define MAXINL	16	/* max recursion depth inline fcts */
+#define MAXINL	32	/* max recursion depth inline fcts */
 #define MAXPAR	32	/* max params to an inline call */
 #define MAXLEN	512	/* max len of an actual parameter text */
 
@@ -40,8 +40,8 @@ typedef struct C_Added {
 	struct C_Added *nxt;
 } C_Added;
 
-extern RunList	*X;
-extern ProcList	*rdy;
+extern RunList	*X_lst;
+extern ProcList	*ready;
 extern Symbol	*Fname, *oFname;
 extern Symbol	*context, *owner;
 extern YYSTYPE	yylval;
@@ -51,7 +51,7 @@ extern int	implied_semis, ltl_mode, in_seq, par_cnt;
 
 short	has_stack = 0;
 int	lineno  = 1;
-int	scope_seq[128], scope_level = 0;
+int	scope_seq[256], scope_level = 0;
 char	CurScope[MAXSCOPESZ];
 char	yytext[2048];
 FILE	*yyin, *yyout;
@@ -109,7 +109,9 @@ Getchar(void)
 		return c;	/* expanded select statement */
 	}
 	if (Inlining<0)
-	{	c = getc(yyin);
+	{	do {	c = getc(yyin);
+		} while (c == 0);	// ignore null chars
+		// eventually there will always be an EOF
 	} else
 	{	c = getinline();
 	}
@@ -172,7 +174,10 @@ getword(int first, int (*tst)(int))
 
 	yytext[i++]= (char) first;
 	while (tst(c = Getchar()))
-	{	yytext[i++] = (char) c;
+	{	if (c == EOF)
+		{	break;
+		}
+		yytext[i++] = (char) c;
 		if (c == '\\')
 		{	c = Getchar();
 			yytext[i++] = (char) c;	/* no tst */
@@ -472,7 +477,10 @@ jump_etc(C_Added *r)
 		{	fatal("c_state format (%s)", op);
 	}	}
 
-	if (strchr(p, '[') && !strchr(p, '{'))
+	if (strchr(p, '[')
+	&& (!r->ival
+	||  !r->ival->name
+	||  !strchr(r->ival->name, '{')))	/* was !strchr(p, '{')) */
 	{	non_fatal("array initialization error, c_state (%s)", p);
 		p = (char *) 0;
 	}
@@ -533,7 +541,6 @@ c_add_locinit(FILE *fd, int tpnr, char *pnm)
 		{	for (q = r->ival->name; *q; q++)
 				if (*q == '\"')
 					*q = ' ';
-			
 			p = jump_etc(r);	/* e.g., "int **q" */
 
 			q = r->t->name + strlen(" Local");
@@ -551,12 +558,12 @@ c_add_locinit(FILE *fd, int tpnr, char *pnm)
 				continue;
 
 			if (frst)
-			{	fprintf(fd, "\tuchar *this = pptr(h);\n");
+			{	fprintf(fd, "\tuchar *_this = pptr(h);\n");
 				frst = 0;
 			}
 
 			if (p)
-			{	fprintf(fd, "\t\t((P%d *)this)->%s = %s;\n",
+			{	fprintf(fd, "\t\t((P%d *)_this)->%s = %s;\n",
 					tpnr, p, r->ival->name);
 			}
 		}
@@ -693,14 +700,17 @@ c_add_loc(FILE *fd, char *s)	/* state vector entries for proctype s */
 	strcpy(buf, s);
 	strcat(buf, " ");
 	for (r = c_added; r; r = r->nxt)	/* pickup local decls */
-		if (strncmp(r->t->name, " Local", strlen(" Local")) == 0)
+	{	if (strncmp(r->t->name, " Local", strlen(" Local")) == 0)
 		{	p = r->t->name + strlen(" Local");
-fprintf(fd, "/* XXX p=<%s>, s=<%s>, buf=<%s> r->s->name=<%s>XXX */\n", p, s, buf, r->s->name);
+			fprintf(fd, "/* XXX p=<%s>, s=<%s>, buf=<%s> r->s->name=<%s>XXX */\n",
+				p, s, buf, r->s->name);
 			while (*p == ' ' || *p == '\t')
-				p++;
-			if (strcmp(p, buf) == 0)
-				fprintf(fd, "	%s;\n", r->s->name);
-		}
+			{	p++;
+			}
+			if (strcmp(p, buf) == 0
+			||  (strncmp(p, "init", 4) == 0 && strncmp(buf, ":init:", 6) == 0))
+			{	fprintf(fd, "	%s;\n", r->s->name);
+	}	}	}
 }
 void
 c_add_def(FILE *fd)	/* 3 - called in plunk_c_fcts() */
@@ -890,15 +900,15 @@ check_inline(IType *tmp)
 {	char buf[128];
 	ProcList *p;
 
-	if (!X) return;
+	if (!X_lst) return;
 
-	for (p = rdy; p; p = p->nxt)
-	{	if (strcmp(p->n->name, X->n->name) == 0)
+	for (p = ready; p; p = p->nxt)
+	{	if (strcmp(p->n->name, X_lst->n->name) == 0)
 			continue;
 		sprintf(buf, "P%s->", p->n->name);
 		if (strstr((char *)tmp->cn, buf))
 		{	printf("spin: in proctype %s, ref to object in proctype %s\n",
-				X->n->name, p->n->name);
+				X_lst->n->name, p->n->name);
 			fatal("invalid variable ref in '%s'", tmp->nm->name);
 	}	}
 }
@@ -1016,6 +1026,7 @@ void
 no_side_effects(char *s)
 {	IType *tmp;
 	char *t;
+	char *z;
 
 	/* could still defeat this check via hidden
 	 * side effects in function calls,
@@ -1024,6 +1035,17 @@ no_side_effects(char *s)
 
 	tmp = find_inline(s);
 	t = (char *) tmp->cn;
+	while (t && *t == ' ')
+	{	t++;
+	}
+
+	z = strchr(t, '(');
+	if (z
+	&&  z > t
+	&&  isalnum((int) *(z-1))
+	&&  strncmp(t, "spin_mutex_free(", strlen("spin_mutex_free(")) != 0)
+	{	goto bad;	/* fct call */
+	}
 
 	if (side_scan(t, ";")
 	||  side_scan(t, "++")
@@ -1412,8 +1434,8 @@ new_select(void)
 	tmp_has = 0;
 }
 
-int
-scan_to(int stop, int (*tst)(int), char *buf)
+static int
+scan_to(int stop, int (*tst)(int), char *buf, int bufsz)
 {	int c, i = 0;
 
 	do {	c = Getchar();
@@ -1422,8 +1444,11 @@ scan_to(int stop, int (*tst)(int), char *buf)
 		}
 		if (c == '\n')
 		{	lineno++;
-		} else if (buf)
+		} else if (buf && i < bufsz-1)
 		{	buf[i++] = c;
+		} else if (buf && i >= bufsz-1)
+		{	buf[bufsz-1] = '\0';
+			fatal("name too long", buf);
 		}
 		if (tst && !tst(c) && c != ' ' && c != '\t')
 		{	break;
@@ -1431,7 +1456,10 @@ scan_to(int stop, int (*tst)(int), char *buf)
 	} while (c != stop && c != EOF);
 
 	if (buf)
-	{	buf[i-1] = '\0';
+	{	if (i <= 0)
+		{	fatal("input error", (char *) 0);
+		}
+		buf[i-1] = '\0';
 	}
 
 	if (c != stop)
@@ -1457,6 +1485,7 @@ lex(void)
 {	int c;
 again:
 	c = Getchar();
+/* more: */
 	yytext[0] = (char) c;
 	yytext[1] = '\0';
 	switch (c) {
@@ -1480,7 +1509,20 @@ again:
 		&&  in_seq
 		&&  par_cnt == 0
 		&&  follows_token(last_token))
-		{	if (0)
+		{	if (last_token == '}')
+			{	do {	c = Getchar();
+					if (c == '\n')
+					{	lineno++;
+					}
+				} while (c == ' ' || c == '\t' ||
+					 c == '\f' || c == '\n' ||
+					 c == '\r');
+				Ungetch(c);
+				if (0) printf("%d: saw %d\n", lineno, c);
+				if (c == 'u') /* first letter of UNLESS */
+				{	goto again;
+			}	}
+			if (0)
 			{	printf("insert ; line %d, last_token %d in_seq %d\n",
 				 lineno-1, last_token, in_seq);
 			}
@@ -1550,16 +1592,26 @@ again:
 		if (!in_comment)
 		{	c = check_name(yytext);
 
+/* replace timeout with (timeout) */
+			if (c == TIMEOUT
+			&&  Inlining < 0
+			&&  last_token != '(')
+			{	push_back("timeout)");
+				last_token = '(';
+				return '(';
+			}
+/* end */
+
 #ifdef EXPAND_SELECT
 			if (c == SELECT && Inlining < 0)
 			{	char name[64], from[32], upto[32];
 				int i, a, b;
 				new_select();
-				if (!scan_to('(', 0, 0)
-				||  !scan_to(':', isalnum, name)
-				||  !scan_to('.', isdigit, from)
-				||  !scan_to('.', 0, 0)
-				||  !scan_to(')', isdigit, upto))
+				if (!scan_to('(', 0, 0, 0)
+				||  !scan_to(':', isalnum, name, sizeof(name))
+				||  !scan_to('.', isdigit, from, sizeof(from))
+				||  !scan_to('.', 0, 0, 0)
+				||  !scan_to(')', isdigit, upto, sizeof(upto)))
 				{	goto not_expanded;
 				}
 				a = atoi(from);
@@ -1575,7 +1627,7 @@ again:
 				if (b - a <= 32)
 				{	push_back("if ");
 					for (i = a; i <= b; i++)
-					{	char buf[128];
+					{	char buf[256];
 						push_back(":: ");
 						sprintf(buf, "%s = %d ",
 							name, i);
@@ -1583,7 +1635,7 @@ again:
 					}
 					push_back("fi ");
 				} else
-				{	char buf[128];
+				{	char buf[256];
 					sprintf(buf, "%s = %d; do ",
 						name, a);
 					push_back(buf);
@@ -1616,6 +1668,8 @@ not_expanded:
 	{	switch (c) {
 		case '-': c = follow('>', IMPLIES,    '-'); break;
 		case '[': c = follow(']', ALWAYS,     '['); break;
+		case '/': c = follow('\\', AND, '/'); break;
+		case '\\': c = follow('/', OR, '\\'); break;
 		case '<': c = follow('>', EVENTUALLY, '<');
 			  if (c == '<')
 			  {	c = Getchar();
@@ -1651,8 +1705,16 @@ not_expanded:
 	case '|': c = follow('|', OR, '|'); break;
 	case ';': c = SEMI; break;
 	case '.': c = follow('.', DOTDOT, '.'); break;
-	case '{': scope_seq[scope_level++]++; set_cur_scope(); break;
-	case '}': scope_level--; set_cur_scope(); break;
+	case '{':
+		assert(scope_level < sizeof(scope_seq)-1);
+		scope_seq[scope_level++]++;
+		set_cur_scope();
+		break;
+	case '}':
+		assert(scope_level > 0);
+		scope_level--;
+		set_cur_scope();
+		break;
 	default : break;
 	}
 	ValToken(0, c)
@@ -1774,6 +1836,9 @@ check_name(char *s)
 
 	if ((yylval->val = ismtype(s)) != 0)
 	{	yylval->ismtyp = 1;
+		yylval->sym = (Symbol *) emalloc(sizeof(Symbol));
+		yylval->sym->name = (char *) emalloc(strlen(s)+1);
+		strcpy(yylval->sym->name, s);
 		return CONST;
 	}
 
@@ -1812,8 +1877,9 @@ check_name(char *s)
 
 			/* check for occurrence of param as field of struct */
 			{ char *ptr = Inline_stub[Inlining]->anms[i];
+				char *optr = ptr;
 				while ((ptr = strstr(ptr, s)) != NULL)
-				{	if (*(ptr-1) == '.'
+				{	if ((ptr > optr && *(ptr-1) == '.')
 					||  *(ptr+strlen(s)) == '.')
 					{	fatal("formal par of %s used in structure name",
 						Inline_stub[Inlining]->nm->name);

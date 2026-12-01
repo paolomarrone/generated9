@@ -30,6 +30,8 @@ extern void	qhide(int);
 extern char	CurScope[MAXSCOPESZ];
 extern short	has_provided, has_code, has_ltl, has_accept;
 extern int	realread, buzzed;
+extern void	ana_src(int, int);
+extern void	putprelude(void);
 
 static void	add_comptime(char *);
 static void	add_runtime(char *);
@@ -53,7 +55,7 @@ short	replay;
 int	merger = 1, deadvar = 1, implied_semis = 1;
 int	ccache = 0; /* oyvind teig: 5.2.0 case caching off by default */
 
-static int preprocessonly, SeedUsed, itsr, itsr_n;
+static int preprocessonly, SeedUsed, itsr, itsr_n, sw_or_bt;
 static int seedy;	/* be verbose about chosen seed */
 static int inlineonly;	/* show inlined code */
 static int dataflow = 1;
@@ -78,7 +80,7 @@ static char	**nvr_file = (char **) 0;
 static char	*ltl_claims = (char *) 0;
 static char	*pan_runtime = "";
 static char	*pan_comptime = "";
-static char	formula[4096];
+static char	*formula = NULL;
 static FILE	*fd_ltl = (FILE *) 0;
 static char	*PreArg[64];
 static int	PreCnt = 0;
@@ -88,7 +90,36 @@ char	**trailfilename;	/* new option 'k' */
 
 void	explain(int);
 
-#define CPP	"/bin/cpp"	/* sometimes: "/lib/cpp" */
+#if !defined(CPP) && defined(_PLAN9)
+#	define CPP "cpp"
+#endif
+#ifndef CPP
+	/* to use visual C++:
+		#define CPP	"cl -E/E"
+	   or call spin as:	spin -P"CL -E/E"
+
+	   on OS2:
+		#define CPP	"icc -E/Pd+ -E/Q+"
+	   or call spin as:	spin -P"icc -E/Pd+ -E/Q+"
+	   make sure the -E arg is always at the end,
+	   in each case, because the command line
+	   can later be truncated at that point
+	*/
+ #if 1
+	#define CPP	"gcc -std=gnu99 -Wno-unknown-warning-option -Wformat-overflow=0 -E -x c"
+	/* if gcc-4 is available, this setting is modified below */
+ #else
+	#if defined(PC) || defined(MAC)
+		#define CPP	"gcc -std=gnu99 -E -x c"
+	#else
+		#ifdef SOLARIS
+			#define CPP	"/usr/ccs/lib/cpp"
+		#else
+			#define CPP	"cpp"	/* sometimes: "/lib/cpp" */
+		#endif
+	#endif
+ #endif
+#endif
 
 static char	PreProc[512];
 extern int	depth; /* at least some steps were made */
@@ -215,6 +246,7 @@ string_trim(char *t)
 int
 e_system(int v, const char *s)
 {	static int count = 1;
+
 	/* v == 0 : checks to find non-linked version of gcc */
 	/* v == 1 : all other commands */
 	/* v == 2 : preprocessing the promela input */
@@ -259,11 +291,10 @@ alldone(int estatus)
 	}	}
 
 	if (buzzed && replay && !has_code && !estatus)
-	{	extern QH *qh;
+	{	extern QH *qh_lst;
 		QH *j;
 		int i;
-		char *tmp = (char *) emalloc(strlen("spin -t") +
-				strlen(pan_runtime) + strlen(Fname->name) + 8);
+
 		pan_runtime = (char *) emalloc(2048);	/* more than enough */
 		sprintf(pan_runtime, "-n%d ", SeedUsed);
 		if (jumpsteps)
@@ -279,7 +310,7 @@ alldone(int estatus)
 		{	strcat(pan_runtime, PreArg[i]);
 			strcat(pan_runtime, " ");
 		}
-		for (j = qh; j; j = j->nxt)
+		for (j = qh_lst; j; j = j->nxt)
 		{	sprintf(&pan_runtime[strlen(pan_runtime)], "-q%d ", j->n);
 		}
 		if (strcmp(PreProc, CPP) != 0)
@@ -304,6 +335,10 @@ alldone(int estatus)
 		if (verbose&32)      strcat(pan_runtime, "-v ");
 		if (verbose&64)      strcat(pan_runtime, "-w ");
 		if (m_loss)          strcat(pan_runtime, "-m ");
+
+		char *tmp = (char *) emalloc(strlen("spin -t") +
+				strlen(pan_runtime) + strlen(Fname->name) + 8);
+
 		sprintf(tmp, "spin -t %s %s", pan_runtime, Fname->name);
 		estatus = e_system(1, tmp);	/* replay */
 		exit(estatus);	/* replay without c_code */
@@ -402,7 +437,7 @@ alldone(int estatus)
 		}
 recompile:
 		if (strstr(PreProc, "cpp"))	/* unix/linux */
-		{	strcpy(PreProc, "gcc");	/* need compiler */
+		{	strcpy(PreProc, "pcc");	/* need compiler */
 		} else if ((tmp = strstr(PreProc, "-E")) != NULL)
 		{	*tmp = '\0'; /* strip preprocessing flags */
 		}
@@ -438,33 +473,33 @@ recompile:
 		if (has_ltl)
 		{	(void) unlink("_spin_nvr.tmp");
 		}
+
 		if (!norecompile)
-		{
+		{	/* make sure that if compilation fails we do not continue */
 #ifdef PC
-		/* make sure that if compilation fails we do not continue */
-		(void) unlink("./pan.exe");
+			(void) unlink("./pan.exe");
 #else
-		(void) unlink("./pan");
+			(void) unlink("./pan");
 #endif
 		}
 runit:
 		if (norecompile && tmp != tmp2)
 		{	estatus = 0;
 		} else
-		{	if (itsr > 0)	/* else it happens below */
-			{	estatus = e_system(1, tmp);	/* compile or run */
-		}	}
+		{	estatus = e_system(1, tmp);	/* compile or run */
+		}
 		if (replay || estatus < 0)
 		{	goto skipahead;
 		}
 		/* !replay */
-		if (itsr == 0)			/* single run */
+		if (itsr == 0 && !sw_or_bt)			/* single run */
 		{	estatus = e_system(1, tmp2);
 		} else if (itsr > 0)	/* iterative search refinement */
 		{	int is_swarm = 0;
 			if (tmp2 != tmp)	/* swarm: did only compilation so far */
 			{	tmp = tmp2;	/* now we point to the run command */
 				estatus = e_system(1, tmp);	/* first run */
+				itsr--;
 			}
 			itsr--;			/* count down */
 
@@ -554,10 +589,10 @@ preprocess(char *a, char *b, int a_tmp)
 	   the code below assumes we are on a cygwin-like system
 	 */
 	if (strncmp(PreProc, "gcc ", strlen("gcc ")) == 0)
-	{	if (e_system(0, "gcc-4 --version > pan.pre") == 0)
-		{	strcpy(PreProc, "gcc-4 -std=gnu99 -E -x c");
-		} else if (e_system(0, "gcc-3 --version > pan.pre") == 0)
-		{	strcpy(PreProc, "gcc-3 -std=gnu99 -E -x c");
+	{	if (e_system(0, "gcc-4 --version > pan.pre 2>&1") == 0)
+		{	strcpy(PreProc, "gcc-4 -std=gnu99 -Wno-unknown-warning-option -Wformat-overflow=0 -E -x c");
+		} else if (e_system(0, "gcc-3 --version > pan.pre 2>&1") == 0)
+		{	strcpy(PreProc, "gcc-3 -std=gnu99 -Wno-unknown-warning-option -Wformat-overflow=0 -E -x c");
 	}	}
 #endif
 
@@ -571,11 +606,11 @@ preprocess(char *a, char *b, int a_tmp)
 	{	fprintf(stdout, "spin: too many -D args, aborting\n");
 		alldone(1);
 	}
-	sprintf(cmd, "%s %s > %s", precmd, a, b);
-	if (e_system(2, (const char *)cmd))		/* preprocessing */
+	sprintf(cmd, "%s \"%s\" > \"%s\"", precmd, a, b);
+	if (e_system(2, (const char *)cmd))	/* preprocessing step */
 	{	(void) unlink((const char *) b);
 		if (a_tmp) (void) unlink((const char *) a);
-		fprintf(stdout, "spin: preprocessing failed\n");	/* 4.1.2 was stderr */
+		fprintf(stdout, "spin: preprocessing failed %s\n", cmd);
 		alldone(1); /* no return, error exit */
 	}
 	if (a_tmp) (void) unlink((const char *) a);
@@ -630,27 +665,31 @@ usage(void)
 	printf("\t	if the model contains embedded c-code, the ./pan executable is used\n");
 	printf("\t	otherwise spin itself is used to replay the trailfile\n");
 	printf("\t	note that pan recognizes different runtime options than spin itself\n");
-	printf("\t-search  (or -run) generate a verifier, and compile and run it\n");
+	printf("\t-run  (or -search) generate a verifier, and compile and run it\n");
 	printf("\t      options before -search are interpreted by spin to parse the input\n");
 	printf("\t      options following a -search are used to compile and run the verifier pan\n");
 	printf("\t	    valid options that can follow a -search argument include:\n");
 	printf("\t	    -bfs	perform a breadth-first search\n");
 	printf("\t	    -bfspar	perform a parallel breadth-first search\n");
+	printf("\t	    -dfspar	perform a parallel depth-first search, same as -DNCORE=4\n");
 	printf("\t	    -bcs	use the bounded-context-switching algorithm\n");
 	printf("\t	    -bitstate	or -bit, use bitstate storage\n");
-	printf("\t	    -biterate	use bitstate with iterative search refinement (-w18..-w35)\n");
-	printf("\t	    -swarmN,M like -biterate, but running all iterations in parallel\n");
-	printf("\t			perform N parallel runs and increment -w every M runs\n");
+	printf("\t	    -biterateN,M use bitstate with iterative search refinement (-w18..-w35)\n");
+	printf("\t			perform N randomized runs and increment -w every M runs\n");
 	printf("\t			default value for N is 10, default for M is 1\n");
+	printf("\t			(use N,N to keep -w fixed for all runs)\n");
 	printf("\t			(add -w to see which commands will be executed)\n");
 	printf("\t			(add -W if ./pan exists and need not be recompiled)\n");
+	printf("\t	    -swarmN,M like -biterate, but running all iterations in parallel\n");
 	printf("\t	    -link file.c  link executable pan to file.c\n");
 	printf("\t	    -collapse	use collapse state compression\n");
+	printf("\t	    -noreduce	do not use partial order reduction\n");
 	printf("\t	    -hc  	use hash-compact storage\n");
 	printf("\t	    -noclaim	ignore all ltl and never claims\n");
 	printf("\t	    -p_permute	use process scheduling order random permutation\n");
 	printf("\t	    -p_rotateN	use process scheduling order rotation by N\n");
 	printf("\t	    -p_reverse	use process scheduling order reversal\n");
+	printf("\t	    -rhash      randomly pick one of the -p_... options\n");
 	printf("\t	    -ltl p	verify the ltl property named p\n");
 	printf("\t	    -safety	compile for safety properties only\n");
 	printf("\t	    -i	    	use the dfs iterative shortening algorithm\n");
@@ -753,10 +792,13 @@ static struct {
 	{ "-hc",	"-DHC4",	0 },
 	{ "-collapse",	"-DCOLLAPSE",	0 },
 	{ "-noclaim",	"-DNOCLAIM",	0 },
+	{ "-noreduce",	"-DNOREDUCE",	0 },
+	{ "-np",	"-DNP",		0 },
 	{ "-permuted",	"-DPERMUTED",	0 },
 	{ "-p_permute", "-DPERMUTED",	1 },
 	{ "-p_rotate",	"-DPERMUTED",	1 },
 	{ "-p_reverse",	"-DPERMUTED",	1 },
+	{ "-rhash",	"-DPERMUTED",	1 },
 	{ "-safety",	"-DSAFETY",	0 },
 	{ "-i",		"-DREACH",	1 },
 	{ "-l",		"-DNP",		1 },
@@ -783,6 +825,7 @@ add_runtime(char *s)
 
 	if (strncmp(s, "-biterate", strlen("-biterate")) == 0)
 	{	itsr = 10;	/* default nr of sequential iterations */
+		sw_or_bt = 1;
 		if (isdigit((int) s[9]))
 		{	itsr = atoi(&s[9]);
 			if (itsr < 1)
@@ -794,6 +837,7 @@ add_runtime(char *s)
 	}
 	if (strncmp(s, "-swarm", strlen("-swarm")) == 0)
 	{	itsr = -10;	/* parallel iterations */
+		sw_or_bt = 1;
 		if (isdigit((int) s[6]))
 		{	itsr = atoi(&s[6]);
 			if (itsr < 1)
@@ -813,18 +857,39 @@ add_runtime(char *s)
 			}
 			return;
 	}	}
+	if (strncmp(s, "-dfspar", strlen("-dfspar")) == 0)
+	{	add_comptime("-DNCORE=4");
+		return;
+	}
 
 	tmp = (char *) emalloc(strlen(pan_runtime)+strlen(s)+2);
 	sprintf(tmp, "%s %s", pan_runtime, s);
 	pan_runtime = tmp;
 }
 
+#if defined(__MINGW32__) || defined(_PLAN9)
+	/* mingw on PCs doesn't have a definition of getline
+	 * so we fall back on using a fixed size buffer, to
+	 * avoid having to reimplement getline here·..
+	 */
+ssize_t
+getline(char **lineptr, size_t *n, FILE *stream)
+{	static char buffer[8192];
+
+	*lineptr = (char *) &buffer;
+
+	if (!fgets(buffer, sizeof(buffer), stream))
+	{	return 0;
+	}
+	return 1;
+}
+#endif
+
 int
 main(int argc, char *argv[])
 {	Symbol *s;
 	int T = (int) time((time_t *)0);
 	int usedopts = 0;
-	extern void ana_src(int, int);
 
 	yyin  = stdin;
 	yyout = stdout;
@@ -891,7 +956,7 @@ samecase:			if (buzzed != 0)
 				buzzed  = 2;
 				analyze = 1;
 				argc--; argv++;
-				/* process all remaining arguments as relating to pan: */
+				/* process all remaining arguments, except -w/-W, as relating to pan: */
 				while (argc > 1 && argv[1][0] == '-')
 				{ switch (argv[1][1]) {
 				  case 'D': /* eg -DNP */
@@ -899,6 +964,14 @@ samecase:			if (buzzed != 0)
 				  case 'O': /* eg -O2 */
 				  case 'U': /* to undefine a macro */
 					add_comptime(argv[1]);
+					break;
+#if 0
+				  case 'w': /* conflicts with bitstate runtime arg */
+					verbose += 64; 
+					break;
+#endif
+				  case 'W':
+					norecompile = 1;
 					break;
 				  case 'l':
 					if (strcmp(&argv[1][1], "ltl") == 0)
@@ -989,12 +1062,14 @@ samecase:			if (buzzed != 0)
 		{	printf("spin: cannot open %s\n", *ltl_file);
 			alldone(1);
 		}
-		if (!fgets(formula, 4096, tl_out))
+		size_t linebuffsize = 0;
+		ssize_t length = getline(&formula, &linebuffsize, tl_out);
+		if (!formula || !length)
 		{	printf("spin: cannot read %s\n", *ltl_file);
 		}
 		fclose(tl_out);
 		tl_out = stdout;
-		*ltl_file = (char *) formula;
+		*ltl_file = formula;
 	}
 	if (argc > 1)
 	{	FILE *fd = stdout;
@@ -1004,7 +1079,7 @@ samecase:			if (buzzed != 0)
 		strcpy(out1, "pan.pre");
 
 		if (add_ltl || nvr_file)
-		{	assert(strlen(argv[1]) < sizeof(out2));
+		{	assert(strlen(argv[1])+6 < sizeof(out2));
 			sprintf(out2, "%s.nvr", argv[1]);
 			if ((fd = fopen(out2, MFLAGS)) == NULL)
 			{	printf("spin: cannot create tmp file %s\n",
@@ -1064,8 +1139,7 @@ samecase:			if (buzzed != 0)
 		alldone(1);
 	}
 	if (columns == 2)
-	{	extern void putprelude(void);
-		if (xspin || (verbose & (1|4|8|16|32)))
+	{	if (xspin || (verbose & (1|4|8|16|32)))
 		{	printf("spin: -c precludes all flags except -t\n");
 			alldone(1);
 		}
@@ -1141,7 +1215,6 @@ ltl_list(char *nm, char *fm)
 			}
 			tl_out = fd_ltl;
 		}
-
 		add_ltl = (char **) emalloc(5 * sizeof(char *));
 		add_ltl[1] = "-c";
 		add_ltl[2] = nm;
@@ -1171,6 +1244,8 @@ non_fatal(char *s1, char *s2)
 		printf(s1, s2);
 	else
 		printf(s1);
+#endif
+#ifndef _PLAN9
 	if (yychar > 0)
 	{	if (yychar == SEMI)
 		{	printf(" statement separator");
@@ -1180,7 +1255,6 @@ non_fatal(char *s1, char *s2)
 			printf("'");
 	}	}
 #endif
-
 	if (strlen(yytext)>1)
 		printf(" near '%s'", yytext);
 	printf("\n");
@@ -1224,7 +1298,13 @@ emalloc(size_t n)
 
 void
 trapwonly(Lextok *n /* , char *unused */)
-{	short i = (n->sym)?n->sym->type:0;
+{	short i;
+
+	if (!n)
+	{	fatal("unexpected error,", (char *) 0);
+	}
+
+	i = (n->sym)?n->sym->type:0;
 
 	/* printf("%s	realread %d type %d\n", n->sym?n->sym->name:"--", realread, i); */
 
@@ -1372,6 +1452,7 @@ rem_var(Symbol *a, Lextok *b, Symbol *c, Lextok *ndx)
 	has_remote++;
 	has_remvar++;
 	dataflow = 0;	/* turn off dead variable resets 4.2.5 */
+	merger   = 0;	/* turn off statement merging for locals 6.4.9 */
 	tmp1 = nn(ZN, '?', b, ZN); tmp1->sym = a;
 	tmp1 = nn(ZN, 'p', tmp1, ndx);
 	tmp1->sym = c;
