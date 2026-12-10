@@ -498,10 +498,9 @@ void SYNTAX(char *fmt, ...)
 	eprint();
 }
 
-int handler(void *, char *err)
+int handler(void *, char *)
 {
 	Bflush(&stdout);
-	fprint(2, "%s\n", err);
 	return 0;
 }
 

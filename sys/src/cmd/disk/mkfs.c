@@ -239,9 +239,11 @@ copy(Dir *d)
 	nd.name = d->name;
 	if(dirfwstat(t, &nd) < 0)
 		error("can't move tmp file to %q: %r", newfile);
-	nulldir(&nd);
-	nd.uid = d->uid;
-	dirfwstat(t, &nd);
+	if(setuid){
+		nulldir(&nd);
+		nd.uid = d->uid;
+		dirfwstat(t, &nd);
+	}
 	close(t);
 }
 
@@ -269,16 +271,20 @@ mkdir(Dir *d)
 		free(d1);
 		if(dirwstat(newfile, &nd) < 0)
 			warn("can't set modes for %q: %r", newfile);
-		nulldir(&nd);
-		nd.uid = d->uid;
-		dirwstat(newfile, &nd);
+		if(setuid){
+			nulldir(&nd);
+			nd.uid = d->uid;
+			dirwstat(newfile, &nd);
+		}
 		return;
 	}
 	if(dirfwstat(fd, &nd) < 0)
 		warn("can't set modes for %q: %r", newfile);
-	nulldir(&nd);
-	nd.uid = d->uid;
-	dirfwstat(fd, &nd);
+	if(setuid){
+		nulldir(&nd);
+		nd.uid = d->uid;
+		dirfwstat(fd, &nd);
+	}
 	close(fd);
 }
 
@@ -334,9 +340,11 @@ protoenum(char *new, char *old, Dir *d, void *)
 			fprint(2, "%q\n", new);
 		if(dirwstat(newfile, &nd) < 0)
 			warn("can't set modes for %q: %r", new);
-		nulldir(&nd);
-		nd.uid = d->uid;
-		dirwstat(newfile, &nd);
+		if(setuid){
+			nulldir(&nd);
+			nd.uid = d->uid;
+			dirwstat(newfile, &nd);
+		}
 	}
 }
 

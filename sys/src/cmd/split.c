@@ -147,7 +147,7 @@ matchfile(Resub *match)
 void
 openf(void)
 {
-	static int fd = 0;
+	static int fd = -1;
 
 	Bflush(output);
 	Bterm(output);

@@ -37,4 +37,15 @@ echo @@ export and apply @@
 	}
 }
 
-~ `{cd a && git/query HEAD} `{cd b && git/query HEAD} || die 'mismatched export'
+ahead=`{cd a && git/query HEAD}
+bhead=`{cd b && git/query HEAD}
+
+if(~ $ahead $bhead)
+	exit ''
+echo @@ a @@
+@{cd a && git/fs && walk .git/fs/object}
+echo @@ b @@
+@{cd b && git/fs && walk .git/fs/object}
+echo diffing diff -ur a/.git/fs/object/$ahead b/.git/fs/object/$bhead
+diff -ur a/.git/fs/object/$ahead b/.git/fs/object/$bhead
+die 'mismatched export: '$ahead' != '$bhead

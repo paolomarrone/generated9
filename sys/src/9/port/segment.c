@@ -981,7 +981,7 @@ segflush1(Segment *s, uintptr from, uintptr to)
 	if(s->mapsize == 0)
 		return 1;
 
-	from &= ~(BY2PG);
+	from &= ~(BY2PG-1);
 	to = PGROUND(to);
 	while(from < to){
 		Page *p = segpeek(s, from);

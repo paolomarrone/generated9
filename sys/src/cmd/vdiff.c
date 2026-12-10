@@ -176,6 +176,13 @@ renderline(Image *b, Rectangle r, int pad, int lt, char *ls)
 			trlr.max.x = p.x;
 		}else if(p.x+Hpadding+spacew+ellipsisw >= b->r.max.x-Hpadding){
 			string(b, p, cols[lt].fg, ZP, font, ellipsis);
+			while(*s){
+				s += chartorune(&rn, s);
+				if(!isspacerune(rn)){
+					trlr.max.x = trlr.min.x;
+					break;
+				}
+			}
 			break;
 		}else{
 			s += chartorune(&rn, s);
