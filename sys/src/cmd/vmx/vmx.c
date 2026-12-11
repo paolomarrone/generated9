@@ -695,7 +695,8 @@ usage(void)
 	for(p = blanks; *p != 0; p++)
 		*p = ' ';
 	fprint(2, "usage: %s [ -P cpus ] [ -M mem ] [ -c com1rd[,com1wr] ] [ -C com2rd[,com2r] ] [ -n nic ]\n", argv0);
-	fprint(2, "       %s [ -d blockfile ] [ -m module ] [ -v|-w vga ] [ -g gpu ] [ -a audio ] [ -9 srv ] kernel [ args ... ]\n", blanks);
+	fprint(2, "       %s [ -d blockfile ] [ -f tag,service ] [ -m module ] [ -v|-w vga ] [ -g gpu ] [ -a audio ]\n", blanks);
+	fprint(2, "       %s [ -9 srv ] kernel [ args ... ]\n", blanks);
 	threadexitsall("usage");
 }
 
@@ -743,6 +744,18 @@ threadmain(int argc, char **argv)
 		edev[edevn] = mkvionet;
 		edevt[edevn] = "virtio network";
 		edevaux[edevn++] = strdup(EARGF(usage()));
+		break;
+	case 'f':
+		s = EARGF(usage());
+		end = strchr(s,',');
+		if(edevn == nelem(edev) || end == nil) usage();
+		for(i = 0; i < edevn; i++)
+			if(edev[i] == mkvio9p && (strncmp(edevaux[i],s,end-s+1) == 0
+			|| strcmp(strchr(edevaux[i],','),end) == 0))
+				sysfatal("duplicate 9P tag or service: %s",s);
+		edev[edevn] = mkvio9p;
+		edevt[edevn] = "virtio 9p";
+		edevaux[edevn++] = strdup(s);
 		break;
 	case 'a':
 		for(i = 0; i < edevn; i++)

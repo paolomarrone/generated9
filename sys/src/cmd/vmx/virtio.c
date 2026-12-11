@@ -267,6 +267,8 @@ viodevstatset(VIODev *v, u32int val)
 		v->guestfeat = 0;
 		v->dfsel = v->gfsel = v->qsel = 0;
 		vioack(v);
+		if(v->stop != nil)
+			v->stop(v);
 		for(i = 0; i < v->nqu; i++){
 			qlock(&v->qu[i]);
 			while(v->qu[i].livebuf > 0)

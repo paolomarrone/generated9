@@ -99,8 +99,9 @@ The [README](sys/src/cmd/vmx/README) records architecture references and tests.
 
 The GPU bridge follows the definitions and notices in
 [UPSTREAM.gpu](sys/src/cmd/vmx/UPSTREAM.gpu) and [LICENSE.gpu](sys/src/cmd/vmx/LICENSE.gpu).
-The new sound device implements VirtIO 1.2 section 5.14; no sound driver
-or emulator source was imported.
+The sound device implements VirtIO 1.2 section 5.14. The 9P transport
+uses the native Plan 9 message routines. Neither imports driver or
+emulator source.
 
 [virglrenderer-poll.patch](boot/virglrenderer-poll.patch) corrects host query
 polling in virglrenderer 1.3.0 at `ca50e008863837e094747a69974dde3ae148aeaa`.

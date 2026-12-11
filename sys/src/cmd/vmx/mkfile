@@ -13,6 +13,7 @@ VMOFILES=\
 	ide.$O \
 	pci.$O \
 	virtio.$O \
+	vio9p.$O \
 	viosnd.$O \
 	vesa.$O \
 	9p.$O \
@@ -40,7 +41,7 @@ test:V: $O.out $TESTDEP
 test/$O.out: test/unit.$O test/vga.$O test/gpu.$O $VMOFILES
 	$LD $LDFLAGS -o $target $prereq
 
-test/unit.$O: test/unit.c test/sound.c vmx.c $HFILES
+test/unit.$O: test/unit.c test/sound.c test/share.c vmx.c $HFILES
 	$CC $CFLAGS -o $target test/unit.c
 
 test/vga.$O: test/vga.c vga.c $HFILES

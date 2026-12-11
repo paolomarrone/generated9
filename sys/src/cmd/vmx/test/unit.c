@@ -649,6 +649,7 @@ viosubmit(VIODev *v, int qi, void *data, int n, int nr)
 }
 
 #include "sound.c"
+#include "share.c"
 
 void
 threadmain(int, char **)
@@ -681,6 +682,7 @@ threadmain(int, char **)
 	virtiotransport();
 	disk();
 	sound();
+	share();
 	gpu();
 	scanout();
 	print("PASS: MMIO decoding, MSRs, APIC priority, timers, IPI and I/O APIC\n");

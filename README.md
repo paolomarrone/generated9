@@ -17,7 +17,7 @@ Meanwhile, this is where we differ now:
   [Russ Cox's Plan 9 tree](https://github.com/rsc/plan9).
 - [cowfs](sys/man/4/cowfs), a temporary copy-on-write view of a directory.
 - [Multicore vmx](sys/src/cmd/vmx/README), with xAPIC/x2APIC, improved TSC and
-  scheduling, VirGL graphics and VirtIO audio output. Tested with
+  scheduling, VirGL graphics, VirtIO audio and 9P file sharing. Tested with
   [Void Linux, Xfce and Firefox](boot/VOID.md) running inside generated9.
 - [Native accelerated 3D](boot/GPU.md): a VirtIO GPU driver with a file
   interface, `libgpu` for VirGL, and TinyGL for a classic OpenGL subset.

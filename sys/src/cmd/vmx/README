@@ -49,6 +49,17 @@ VirtIO queues reserve one slot per descriptor and combine adjacent ranges
 with the same direction. Disk I/O uses guest memory directly for contiguous
 requests and an 8 KiB buffer to gather or scatter small fragments.
 
+File sharing
+
+-f forwards a dedicated 9P connection over one VirtIO queue. Separate
+processes send requests and match replies by tag. Rflush releases the
+cancelled request and any earlier flushes of it, in order. Reset drops
+guest buffers and retires their tags on reply or Rversion.
+
+Linux matches 9P2000 errors literally. The transport strips the path added
+by namec and uses the standard read-only error for srvfs -R. See vmx(1)
+for a mount example.
+
 Graphics
 
 -g exposes a modern VirtIO GPU with VirGL capability set 1. Guest rendering
@@ -88,7 +99,7 @@ backpressure as audio(3) does; a blocked pipe can delay control and reset.
 Tests
 
 mk test needs no VMX hardware or display. It checks instruction decoding,
-registers, APICs, timers, VirtIO queues, disk I/O, sound, GPU transfers
+registers, APICs, timers, VirtIO queues, disk I/O, 9P, sound, GPU transfers
 and partial scanouts.
 
 Device tests require VMX on the generated9 host:
@@ -157,5 +168,9 @@ https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/tsc.c
 
 VirtIO 1.2: PCI transport (4.1), GPU (5.7) and sound (5.14).
 https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html
+
+Linux VirtIO 9P transport and error strings
+https://github.com/torvalds/linux/blob/v6.18/net/9p/trans_virtio.c
+https://github.com/torvalds/linux/blob/v6.18/net/9p/error.c
 
 See CREDITS.md and UPSTREAM.gpu for provenance and licenses.

@@ -71,6 +71,7 @@ struct VIODev {
 	VIOQueue *qu;
 	int nqu, allocqu;
 	u32int (*io)(int, u16int, u32int, int, VIODev *);
+	void (*stop)(VIODev *);	/* release outstanding requests before draining queues */
 	void (*reset)(VIODev *);
 	union {
 		VIONetDev net;

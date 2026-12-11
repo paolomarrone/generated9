@@ -76,6 +76,11 @@ Xfce logs in as `anon`; both `anon` and `root` use password `voidlinux`.
 Open Firefox from Xfce. Xorg, Mesa and PipeWire use the standard VirtIO
 drivers; no guest patches or Firefox graphics overrides are needed.
 
+To share a generated9 directory over VirtIO 9P, see the
+[`-f` example in vmx(1)](../sys/man/1/vmx). Run the mount commands as root.
+For a writable tree owned by the Xfce user `anon`, append
+`,dfltuid=1000,dfltgid=1000` to the mount options.
+
 The ISO contains Linux 6.12.11_1, Mesa 24.2.8 and Firefox 134.0.
 `glxinfo -B` reports `virgl`, OpenGL 4.0 core and OpenGL ES 3.0;
 Firefox's `about:support` reports WebRender. These are guest Mesa

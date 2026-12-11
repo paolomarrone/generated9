@@ -31,6 +31,14 @@ vmx \- virtual PC
 .I blockfile
 ]
 [
+.B -f
+.I tag,service
+]
+[
+.B -9
+.I srv
+]
+[
 .BR -v | -w
 .I vga
 ]
@@ -90,6 +98,11 @@ argument.
 .PP
 .B -D
 enables debug messages.
+.PP
+.B -9
+posts a debugging file system in
+.BI /srv/ srv
+with guest memory and bootstrap CPU registers.
 .PP
 If
 .B -v
@@ -178,6 +191,43 @@ option adds a
 .I virtio
 block device (a hard disk)
 with the argument as a disk image.
+.PP
+Each
+.B -f
+adds a VirtIO 9P device.
+.I Tag
+is the guest's mount name (1 to 126 bytes).
+.I Service
+names a dedicated, unmounted 9P connection opened for reading and writing.
+Use a different tag and connection for each device.
+Messages are limited to 64 KiB.
+.PP
+For example, run
+.EX
+srvfs -R vmxsrc /sys/src
+.EE
+and add
+.B -f src,/srv/vmxsrc
+to the
+.I vmx
+command.
+In Linux, mount the tree with
+.EX
+mkdir -p /mnt/src
+mount -t 9p -o trans=virtio,version=9p2000 src /mnt/src
+.EE
+.I Srvfs
+serves files as the invoking user.
+Omit
+.B -R
+to allow writes.
+To keep writes in memory, run
+.IR cowfs (4)
+on the directory before starting
+.IR srvfs .
+Remove
+.B /srv/vmxsrc
+when finished.
 .SS "Multiboot kernels"
 .PP
 If the specified kernel complies with the Multiboot specification, then \fIargs\fR is concatenated with spaces and passed as the \fIcmdline\fR; the \fL-m\fR modules are passed as boot modules.
@@ -200,6 +250,8 @@ The first boot module is passed as the \fIinitrd\fR; any further boot modules ar
 .SH SEE ALSO
 .IR gpu (3),
 .IR vmx (3),
+.IR cowfs (4),
+.IR exportfs (4),
 .IR cpuid (8)
 .SH BUGS
 .I Vmx
