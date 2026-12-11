@@ -14,20 +14,22 @@ enum {
 };
 
 struct VIOBuf {
-	u32int flags;
 	VIOQueue *qu;
-	void *p;
-	u64int addr;
+	VIOBuf *next;
+	uchar *p;
 	u32int len;
-	u32int idx;
-	VIOBuf *next, *head;
-	u32int rptr, wptr;
+	int wr;
+
+	/* Only the head keeps the two stream positions and used length. */
+	VIOBuf *cur[2];
+	u32int written;
 };
 
 struct VIOQueue {
 	QLock;
 	Rendez;
 	VIODev *d;
+	VIOBuf *buf;
 	u8int (*desc)[16], *avail, *used;
 	u16int size, maxsize, enabled;
 	u64int descaddr, availaddr, usedaddr;

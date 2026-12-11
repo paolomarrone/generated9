@@ -476,13 +476,14 @@ virtiotransport(void)
 	PUT64(p,0,base+512); PUT32(p,8,8); PUT16(p,12,BUFCHAIN); PUT16(p,14,1);
 	PUT64(p,16,base+528); PUT32(p,24,8); PUT16(p,28,BUFWR);
 	memmove(p+512,request,8);
-	PUT16(p,256,USEDNOIRQ);
 	PUT16(p,258,1);
 	b = viogetbuf(q,0);
 	assert(b != nil && vioqread(b,buf,8) == 8 && memcmp(buf,request,8) == 0);
 	assert(vioqwrite(b,response,8) == 8);
 	vioputbuf(b);
 	assert(q->livebuf == 0 && GET16(p,322) == 1 && GET32(p,328) == 8);
+	assert(vioreg(v,1,0x44,0,1) == 1);
+	assert(vioreg(v,1,0x44,0,1) == 0);
 	assert(memcmp(p+528,response,8) == 0);
 	/* Bad heads and cycles must not dereference nil or build infinite chains. */
 	PUT16(p,262,99); PUT16(p,258,2);
@@ -492,6 +493,12 @@ virtiotransport(void)
 	PUT16(p,14,1); PUT16(p,258,4);
 	b = viogetbuf(q,0);
 	assert(b != nil && q->livebuf == 1);
+	/* A second chain cannot reuse a live descriptor. */
+	PUT16(p,258,5);
+	assert(viogetbuf(q,0) == nil);
+	assert(vioqread(b,buf,3) == 3 && vioqrem(b,0) == 5);
+	assert(vioqwrite(b,response,3) == 3 && vioqrem(b,1) == 5);
+	assert(vioqread(b,buf+3,5) == 5 && memcmp(buf,request,8) == 0);
 	v->devstat = 0;
 	vioputbuf(b);
 	assert(q->livebuf == 0 && GET16(p,322) == 1);

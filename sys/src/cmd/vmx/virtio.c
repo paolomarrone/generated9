@@ -10,59 +10,55 @@
 #include "virtio.h"
 
 static void
-vioirq_(void *arg)
+vioirq(void *arg)
 {
 	VIODev *d;
-	int val;
-	
-	d = ((void**)arg)[0];
-	val = (uintptr)((void**)arg)[1];
+
+	d = arg;
 	/* The monitor may have reset the device while this notification waited. */
-	if(val != 0 && (d->devstat & DRIVEROK) == 0){
-		free(arg);
+	if((d->devstat & DRIVEROK) == 0)
 		return;
-	}
-	if(val != 0)
-		d->isrstat |= val;
-	else
-		d->isrstat = 0;
+	d->isrstat |= 1;
 	pciirq(d->pci, d->isrstat);
-	free(arg);
 }
 
+void
+vionotify(VIODev *d)
+{
+	sendnotif(vioirq, d);
+}
+
+static u32int
+vioack(VIODev *d)
+{
+	u32int status;
+
+	status = d->isrstat;
+	d->isrstat = 0;
+	pciirq(d->pci, 0);
+	return status;
+}
+
+/* Each live descriptor owns its slot until the request is published. */
 static void
-vioirq(VIODev *d, int val)
+viorelease(VIOBuf *b)
 {
-	void **v;
-	
-	assert(d != nil);
-	v = emalloc(sizeof(void*)*2);
-	v[0] = d;
-	v[1] = (void *) val;
-	sendnotif(vioirq_, v);
+	for(; b != nil; b = b->next)
+		b->qu = nil;
 }
 
-static void *
-checkdesc(VIOQueue *q, int i)
-{
-	if(i >= q->size){
-		vmerror("virtio device %#x: invalid next pointer %d in queue (size %d), ignoring descriptor", q->d->pci->bdf, i, q->size);
-		return nil;
-	}
-	return q->desc[i];
-}
-
+/* A waiting caller always gets a complete chain. */
 VIOBuf *
 viogetbuf(VIOQueue *q, int wait)
 {
-	u16int gidx;
-	VIOBuf *b, *rb, *next, **bp;
-	void *dp;
-	int count;
-	
+	VIOBuf *b, *head, **tail, *last;
+	uchar *dp;
+	u32int total, len;
+	int i, flags;
+
 	qlock(q);
 waitloop:
-	while((q->d->devstat & DRIVEROK) == 0 || q->desc == nil || (gidx = GET16(q->avail, 2), gidx == q->availidx)){
+	while((q->d->devstat & DRIVEROK) == 0 || q->desc == nil || GET16(q->avail, 2) == q->availidx){
 		if(!wait){
 			qunlock(q);
 			return nil;
@@ -70,52 +66,55 @@ waitloop:
 		rsleep(q);
 	}
 	coherence();
-	dp = checkdesc(q, GET16(q->avail, 4 + 2 * (q->availidx % q->size)));
-	rb = nil;
-	bp = &rb;
-	count = 0;
-	for(;;){
-		if(dp == nil || ++count > q->size || (GET16(dp, 12) & ~(BUFCHAIN|BUFWR)) != 0)
-			goto bad;
-		b = emalloc(sizeof(VIOBuf));
-		b->qu = q;
-		b->idx = (u8int(*)[16])dp - q->desc;
-		b->addr = GET64(dp, 0);
-		b->len = GET32(dp, 8);
-		b->flags = GET16(dp, 12);
-		b->p = gptr(b->addr, b->len);
-		if(b->p == nil){
-			vmerror("virtio device %#x: invalid buffer pointer %#p in queue, ignoring descriptor", q->d->pci->bdf, (void*)b->addr);
-			free(b);
-			goto bad;
-		}
-		*bp = b;
-		b->head = rb;
-		bp = &b->next;
-		if((b->flags & BUFCHAIN) == 0) break;
-		dp = checkdesc(q, GET16(dp, 14));
-	}
+	i = GET16(q->avail, 4 + 2 * (q->availidx % q->size));
 	q->availidx++;
-	if(rb == nil) goto waitloop;
+	head = last = nil;
+	tail = &head;
+	total = 0;
+	for(;;){
+		if(i >= q->size || q->buf[i].qu != nil)
+			goto bad;
+		b = q->buf + i;
+		dp = q->desc[i];
+		flags = GET16(dp, 12);
+		len = GET32(dp, 8);
+		if((flags & ~(BUFCHAIN|BUFWR)) != 0 || total + len < total)
+			goto bad;
+		b->p = gptr(GET64(dp, 0), len);
+		if(b->p == nil)
+			goto bad;
+		total += len;
+		b->qu = q;
+		b->len = len;
+		b->wr = (flags & BUFWR) != 0;
+		/* Keep every slot reserved, but transfer adjacent ranges together. */
+		if(last != nil && last->wr == b->wr && last->p + last->len == b->p){
+			last->len += len;
+			b->len = 0;
+		}else
+			last = b;
+		b->next = nil;
+		*tail = b;
+		tail = &b->next;
+		if((flags & BUFCHAIN) == 0)
+			break;
+		i = GET16(dp, 14);
+	}
+	head->cur[0] = head->cur[1] = head;
+	head->written = 0;
 	q->livebuf++;
 	qunlock(q);
-	return rb;
+	return head;
 bad:
 	vmerror("virtio device %#x: invalid descriptor chain", q->d->pci->bdf);
-	while(rb != nil){
-		next = rb->next;
-		free(rb);
-		rb = next;
-	}
-	q->availidx++;
+	viorelease(head);
 	goto waitloop;
 }
 
-/* Publish and free a buffer; return whether the driver needs an interrupt. */
+/* Publish a buffer and return whether the driver needs an interrupt. */
 int
 viopublish(VIOBuf *b)
 {
-	VIOBuf *bn;
 	VIOQueue *q;
 	u8int *p;
 	int irq;
@@ -130,8 +129,8 @@ viopublish(VIOBuf *b)
 		vmerror("virtio device %#x: address was set to an invalid value while holding buffer", q->d->pci->bdf);
 	else{
 		p = q->used + 4 + 8 * (q->usedidx % q->size);
-		PUT32(p, 4, b->wptr);
-		PUT32(p, 0, b->idx);
+		PUT32(p, 4, b->written);
+		PUT32(p, 0, b - q->buf);
 		/* Publish the buffer and used entry before the guest sees its index. */
 		coherence();
 		PUT16(q->used, 2, ++q->usedidx);
@@ -139,21 +138,11 @@ viopublish(VIOBuf *b)
 	coherence();
 	irq = q->avail != nil && (GET16(q->avail, 0) & USEDNOIRQ) == 0;
 done:
-	if(--q->livebuf <= 0)
+	viorelease(b);
+	if(--q->livebuf == 0)
 		rwakeup(&q->livebufrend);
 	qunlock(q);
-	while(b != nil){
-		bn = b->next;
-		free(b);
-		b = bn;
-	}
 	return irq;
-}
-
-void
-vionotify(VIODev *d)
-{
-	vioirq(d, 1);
 }
 
 void
@@ -167,86 +156,64 @@ vioputbuf(VIOBuf *b)
 		vionotify(d);
 }
 
+static VIOBuf*
+viosegment(VIOBuf *b, int wr)
+{
+	VIOBuf *c;
+
+	for(c = b->cur[wr]; c != nil; c = c->next)
+		if(c->wr == wr && c->len != 0)
+			break;
+	b->cur[wr] = c;
+	return c;
+}
+
+/* Advance without copying for a skip or I/O directly on the segment. */
+static ulong
+vioqcopy(VIOBuf *b, int wr, uchar *p, ulong n)
+{
+	VIOBuf *c;
+	ulong m, done;
+
+	for(done = 0; done < n && (c = viosegment(b, wr)) != nil; done += m){
+		m = MIN(c->len, n-done);
+		if(p != nil && p+done != c->p){
+			if(wr)
+				memmove(c->p, p+done, m);
+			else
+				memmove(p+done, c->p, m);
+		}
+		c->p += m;
+		c->len -= m;
+	}
+	if(wr)
+		b->written += done;
+	return done;
+}
+
 ulong
 vioqread(VIOBuf *b, void *v, ulong n)
 {
-	VIOBuf *c;
-	u32int p;
-	int rc;
-	ulong m;
-	
-	p = b->rptr;
-	c = b;
-	rc = 0;
-	for(;;){
-		if(rc >= n) return rc;
-		for(;;){
-			if(c == nil) return rc;
-			if((c->flags & BUFWR) == 0){
-				if(p < c->len) break;
-				p -= c->len;
-			}
-			c = c->next;
-		}
-		m = c->len - p;
-		if(m > n - rc) m = n - rc;
-		memmove(v, (u8int*)c->p + p, m);
-		p += m, rc += m;
-		v = (u8int*)v + m;
-		b->rptr += m;
-	}
+	return vioqcopy(b, 0, v, n);
 }
 
 ulong
 vioqwrite(VIOBuf *b, void *v, ulong n)
 {
-	VIOBuf *c;
-	u32int p;
-	int rc;
-	ulong m;
-	
-	p = b->wptr;
-	c = b;
-	rc = 0;
-	for(;;){
-		if(rc >= n) return rc;
-		for(;;){
-			if(c == nil) return rc;
-			if((c->flags & BUFWR) != 0){
-				if(p < c->len) break;
-				p -= c->len;
-			}
-			c = c->next;
-		}
-		m = c->len - p;
-		if(m > n - rc) m = n - rc;
-		memmove((u8int*)c->p + p, v, m);
-		p += m, rc += m;
-		v = (u8int*)v + m;
-		b->wptr += m;
-	}
+	return vioqcopy(b, 1, v, n);
 }
 
 ulong
 vioqrem(VIOBuf *b, int wr)
 {
 	VIOBuf *c;
-	u32int p;
-	ulong rc;
-	
-	p = wr ? b->wptr : b->rptr;
-	for(c = b;; c = c->next){
-		if(c == nil) return 0;
-		if(((c->flags & BUFWR) != 0) == wr){
-			if(p < c->len) break;
-			p -= c->len;
-		}
-	}
-	rc = c->len - p;
-	for(c = c->next; c != nil; c = c->next)
-		if(((c->flags & BUFWR) != 0) == wr)
-			rc += c->len;
-	return rc;
+	ulong n;
+
+	n = 0;
+	for(c = b->cur[wr]; c != nil; c = c->next)
+		if(c->wr == wr)
+			n += c->len;
+	return n;
 }
 
 static void
@@ -299,7 +266,7 @@ viodevstatset(VIODev *v, u32int val)
 	if(val == 0){
 		v->guestfeat = 0;
 		v->dfsel = v->gfsel = v->qsel = 0;
-		vioirq(v, 0);
+		vioack(v);
 		for(i = 0; i < v->nqu; i++){
 			qlock(&v->qu[i]);
 			while(v->qu[i].livebuf > 0)
@@ -319,7 +286,6 @@ u32int
 vioio(int isin, u16int port, u32int val, int sz, void *vp)
 {
 	VIODev *v;
-	int rc;
 	static char whinebuf[32];
 	
 	v = vp;
@@ -336,7 +302,7 @@ vioio(int isin, u16int port, u32int val, int sz, void *vp)
 	case 0x1000e: return v->qsel;
 	case 0x10010: return 0;
 	case 0x10012: return v->devstat;
-	case 0x10013: rc = v->isrstat; vioirq(v, 0); return rc;
+	case 0x10013: return vioack(v);
 	}
 	if(port >= 20 && v->io != nil)
 		return v->io(isin, port - 20, val, sz, v);
@@ -385,7 +351,6 @@ vio1io(int isin, u16int port, u32int val, int sz, void *arg)
 	VIODev *v;
 	VIOQueue *q;
 	u64int *addr;
-	int rc;
 
 	v = arg;
 	q = v->qsel < v->nqu ? &v->qu[v->qsel] : nil;
@@ -432,7 +397,7 @@ vio1io(int isin, u16int port, u32int val, int sz, void *arg)
 	case 0x1001a: return 0xffff;
 	case 0x1001c: return q == nil ? 0 : q->enabled;
 	case 0x1001e: return 0;
-	case 0x10044: rc = v->isrstat; vioirq(v, 0); return rc;
+	case 0x10044: return vioack(v);
 	}
 	return 0;
 }
@@ -482,6 +447,7 @@ mkvioqueue(VIODev *d, int sz, void (*fn)(VIOQueue*))
 	q->Rendez.l = q;
 	q->livebufrend.l = q;
 	q->size = q->maxsize = sz;
+	q->buf = emalloc(sz * sizeof(*q->buf));
 	q->d = d;
 	q->notify = fn;
 	vioqreset(q);
@@ -557,10 +523,6 @@ vionetrproc(void *vp)
 		if(!viomacok(v, rxbuf))
 			continue;
 		vb = viogetbuf(q, 1);
-		if(vb == nil){
-			vmerror("viogetbuf: %r");
-			continue;
-		}
 		vioqwrite(vb, rxhead, sizeof(rxhead));
 		vioqwrite(vb, rxbuf, rc);
 		vioputbuf(vb);
@@ -583,10 +545,6 @@ vionetwproc(void *vp)
 	q = &v->qu[1];
 	for(;;){
 		vb = viogetbuf(q, 1);
-		if(vb == nil){
-			vmerror("viogetbuf: %r");
-			threadexits("viogetbuf: %r");
-		}
 		vioqread(vb, txhead, sizeof(txhead));
 		len = vioqread(vb, txbuf+10, sizeof(txbuf)-10);
 		if(len == sizeof(txbuf)-10){
