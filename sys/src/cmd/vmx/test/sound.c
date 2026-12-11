@@ -30,16 +30,6 @@ sndsubmit(VIODev *v, int qi, void *data, int n, int nr)
 	q->notify(q);
 }
 
-static void
-sndwait(VIOQueue *q, int count)
-{
-	int i;
-
-	for(i = 0; GET16(q->used,2) != count && i < 5000; i++) sleep(1);
-	assert(GET16(q->used,2) == count);
-	coherence();
-}
-
 static uchar *
 sndcommand(VIODev *v, void *h, int n, u32int status)
 {
@@ -50,7 +40,7 @@ sndcommand(VIODev *v, void *h, int n, u32int status)
 	idx = 2*(count % (v->qu[0].size/2));
 	r = sndmem+1024+(idx+1)*64;
 	sndsubmit(v,0,h,n,64);
-	sndwait(v->qu,count+1);
+	viowait(v->qu,count+1);
 	assert(GET32(r,0) == status);
 	return r;
 }
@@ -137,7 +127,7 @@ sound(void)
 	sleep(10);
 	assert(GET16(v->qu[2].used,2) == 0);
 	sndsimple(v,0x104,0x8000);
-	sndwait(v->qu+2,1);
+	viowait(v->qu+2,1);
 	assert(pread(fd,data,sizeof data,0) == sizeof data);
 	assert(memcmp(data,pcm+4,sizeof data) == 0);
 	sndcommand(v,h,24,0x8001);	/* parameters cannot change while running */
@@ -146,9 +136,9 @@ sound(void)
 	sleep(10);
 	assert(GET16(v->qu[2].used,2) == 1);
 	sndsimple(v,0x104,0x8000);
-	sndwait(v->qu+2,2);
+	viowait(v->qu+2,2);
 	sndsubmit(v,2,pcm,19,8);	/* incomplete frame */
-	sndwait(v->qu+2,3);
+	viowait(v->qu+2,3);
 	r = sndmem+2*BY2PG+1024+5*64;
 	assert(GET32(r,0) == 0x8003);
 	sndsimple(v,0x105,0x8000);
@@ -159,7 +149,7 @@ sound(void)
 	PUT16(v->qu[2].avail,0,0);
 	for(i = 0; i < 16; i++) sndsubmit(v,2,pcm,sizeof pcm,8);
 	sndsimple(v,0x103,0x8000);
-	sndwait(v->qu+2,19);
+	viowait(v->qu+2,19);
 	/* Reset must not wait for the worker blocked on that notification. */
 	vioreg(v,0,20,0,1);
 	assert(v->qu[2].desc == nil && v->qu[2].livebuf == 0);

@@ -761,72 +761,67 @@ vioblkio(int isin, u16int port, u32int val, int sz, VIODev *v)
 	return iowhine(isin, port, val, sz, "virtio blk");
 }
 
+static uchar
+vioblkreq(VIOBlkDev *d, VIOBuf *b, int n)
+{
+	uchar cmd[16], buf[8192], *p;
+	VIOBuf *c;
+	uvlong off;
+	int wr, m, rc;
+
+	if(vioqread(b, cmd, sizeof cmd) != sizeof cmd || GET32(cmd, 0) > 1)
+		return 2;
+	wr = GET32(cmd, 0);
+	off = GET64(cmd, 8);
+	if(wr)
+		n = vioqrem(b, 0);
+	if(n < 0 || off > d->size || n > ((d->size - off) << 9))
+		return 1;
+	off <<= 9;
+	for(; n > 0; n -= rc, off += rc){
+		c = viosegment(b, !wr);
+		m = MIN(n, sizeof buf);
+		/* Gather small fragments instead of issuing one I/O per page. */
+		if(c->len >= m){
+			m = MIN(n, c->len);
+			p = c->p;
+		}else
+			p = buf;
+		if(wr){
+			vioqread(b, p, m);
+			rc = pwrite(d->fd, p, m, off);
+		}else{
+			rc = pread(d->fd, p, m, off);
+			if(rc > 0)
+				vioqwrite(b, p, rc);
+		}
+		if(rc < 0)
+			vmerror("vioblk: %s: %r", wr ? "write" : "read");
+		if(rc <= 0 || (wr && rc != m))
+			return 1;
+	}
+	return 0;
+}
+
 void
 vioblkproc(void *vp)
 {
 	VIODev *v;
-	VIOQueue *q;
 	VIOBuf *b;
-	u8int cmd[16];
-	u8int ack;
-	char buf[8192];
-	uvlong addr;
-	int rc, n, m;
-	
+	uchar ack;
+	ulong n;
+
 	threadsetname("vioblkproc");
 	v = vp;
-	q = &v->qu[0];
 	for(;;){
-		b = viogetbuf(q, 1);
-		if(b == nil){
-			vmerror("vioblkproc: viogetbuf: %r");
-			threadexits("vioblkproc: viogetbuf: %r");
+		b = viogetbuf(v->qu, 1);
+		n = vioqrem(b, 1);
+		if(n != 0){
+			/* Status belongs in the last byte even on a failed read. */
+			ack = vioblkreq(&v->blk, b, n-1);
+			vioqwrite(b, nil, n-1-b->written);
+			vioqwrite(b, &ack, 1);
 		}
-		ack = 0;
-		if(vioqread(b, cmd, sizeof(cmd)) < sizeof(cmd)) goto nope;
-		addr = GET64(cmd, 8);
-		switch(GET32(cmd, 0)){
-		case 0:
-			n = vioqrem(b, 1) - 1;
-			if(n < 0 || addr * 512 + n > v->blk.size * 512){
-				ack = 1;
-				break;
-			}
-			seek(v->blk.fd, addr << 9, 0);
-			for(; n > 0; n -= rc){
-				rc = sizeof(buf);
-				if(n < rc) rc = n;
-				rc = read(v->blk.fd, buf, rc);
-				if(rc < 0) vmerror("read(vioblkproc): %r");
-				if(rc <= 0){
-					ack = 1;
-					break;
-				}
-				vioqwrite(b, buf, rc);
-			}
-			break;
-		case 1:
-			n = vioqrem(b, 0);
-			if(addr * 512 + n > v->blk.size * 512){
-				ack = 1;
-				break;
-			}
-			seek(v->blk.fd, addr << 9, 0);
-			for(; n > 0; n -= rc){
-				m = vioqread(b, buf, sizeof(buf));
-				rc = write(v->blk.fd, buf, m);
-				if(rc < 0) vmerror("write(vioblkproc): %r");
-				if(rc < m){
-					ack = 1;
-					break;
-				}
-			}
-			break;
-		default:
-		nope:
-			ack = 2;
-		}
-		vioqwrite(b, &ack, 1);
 		vioputbuf(b);
 	}
 }
@@ -835,15 +830,21 @@ int
 mkvioblk(char *fn)
 {
 	int fd;
+	vlong size;
 	VIODev *d;
-	
+
 	fd = open(fn, ORDWR);
 	if(fd < 0) return -1;
+	size = seek(fd, 0, 2);
+	if(size < 0){
+		close(fd);
+		return -1;
+	}
 	d = mkviodev(0x1001, 0x018000, 2, 1);
 	mkvioqueue(d, 32, viowakeup);
 	d->io = vioblkio;
 	d->blk.fd = fd;
-	d->blk.size = seek(fd, 0, 2) >> 9;
+	d->blk.size = size >> 9;
 	proccreate(vioblkproc, d, 16384);
 	return 0;
 }

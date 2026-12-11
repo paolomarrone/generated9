@@ -508,6 +508,95 @@ virtiotransport(void)
 	print("PASS: modern VirtIO negotiation, split queues, malformed chains and reset completion\n");
 }
 
+static void
+viowait(VIOQueue *q, int count)
+{
+	int i;
+
+	for(i = 0; GET16(q->used,2) != count && i < 5000; i++) sleep(1);
+	assert(GET16(q->used,2) == count);
+	coherence();
+}
+
+static void
+blkcmd(VIOQueue *q, int wr, uvlong sector, int status)
+{
+	/* Two contiguous pages followed by two scattered pages. */
+	static int off[] = {1024, 2*BY2PG, 3*BY2PG, 5*BY2PG, 7*BY2PG, 1040};
+	static int len[] = {16, BY2PG, BY2PG, BY2PG, BY2PG, 1};
+	uchar *p;
+	uvlong base;
+	int i, count;
+
+	p = (uchar*)q->desc;
+	base = gpa(p);
+	PUT32(p, 1024, wr);
+	PUT64(p, 1032, sector);
+	p[1040] = 0xff;
+	for(i = 0; i < nelem(off); i++){
+		PUT64(p, i*16, base+off[i]);
+		PUT32(p, i*16+8, len[i]);
+		PUT16(p, i*16+12, BUFCHAIN | (i > 0 && !wr ? BUFWR : 0));
+		PUT16(p, i*16+14, i+1);
+	}
+	PUT16(p, (nelem(off)-1)*16+12, BUFWR);
+	count = GET16(q->avail,2);
+	PUT16(q->avail,4+2*(count%q->size),0);
+	coherence();
+	PUT16(q->avail,2,count+1);
+	q->notify(q);
+	viowait(q,count+1);
+	assert(p[1040] == status);
+	assert(GET32(q->used,8+8*(count%q->size)) == (wr ? 1 : 4*BY2PG+1));
+}
+
+static void
+disk(void)
+{
+	extern PCIDev *pcidevs;
+	Region *r;
+	VIODev *v;
+	VIOQueue *q;
+	uchar *p;
+	char path[64];
+	int fd, i, out;
+
+	snprint(path,sizeof path,"/tmp/vmx-blk.%d",getpid());
+	fd = create(path, ORDWR|ORCLOSE, 0600);
+	assert(fd >= 0 && pwrite(fd,"",1,4*BY2PG+511) == 1);
+	assert(mkvioblk(path) == 0);
+	v = pcidevs->bar[0].aux;
+	v->pci->irqno = 255;
+	r = mkregion(0x80020000,0x80028000,REGRWX);
+	p = r->v = emalloc(8*BY2PG);
+	r->ve = p + 8*BY2PG;
+	vioreg(v,0,8,r->start>>12,4);
+	q = v->qu;
+	PUT16(q->avail,0,USEDNOIRQ);
+	vioreg(v,0,18,DRIVEROK,1);
+	for(i=0; i<6*BY2PG; i++)
+		p[2*BY2PG+i] = i%251;
+	blkcmd(q,1,1,0);
+	memset(p+2*BY2PG,0,6*BY2PG);
+	blkcmd(q,0,1,0);
+	for(i=0; i<6*BY2PG; i++)
+		assert(p[2*BY2PG+i] == (i/BY2PG == 2 || i/BY2PG == 4 ? 0 : i%251));
+	blkcmd(q,0,2,1);
+	blkcmd(q,1,1ULL<<55,1);	/* byte offset would wrap to zero */
+	blkcmd(q,0,1,0);
+	/* A short read followed by EOF still puts status in the last byte. */
+	out = open(path,OWRITE|OTRUNC);
+	assert(out >= 0 && pwrite(out,p+2*BY2PG,BY2PG,512) == BY2PG);
+	close(out);
+	memset(p+2*BY2PG,0xff,2*BY2PG);
+	blkcmd(q,0,1,1);
+	for(i=0; i<BY2PG; i++)
+		assert(p[2*BY2PG+i] == i%251 && p[3*BY2PG+i] == 0xff);
+	vioreg(v,0,18,0,1);
+	close(fd);
+	print("PASS: VirtIO disk scatter/gather, last sector, range errors and short reads\n");
+}
+
 #include "sound.c"
 
 void
@@ -539,6 +628,7 @@ threadmain(int, char **)
 	iointerrupts();
 	x2apic();
 	virtiotransport();
+	disk();
 	sound();
 	scanout();
 	print("PASS: MMIO decoding, MSRs, APIC priority, timers, IPI and I/O APIC\n");
