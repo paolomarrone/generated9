@@ -1,0 +1,3 @@
+rc
+	lib
+		virtio.rc 555 sys sys ../boot/virtio.rc

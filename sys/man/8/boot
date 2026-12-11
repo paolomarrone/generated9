@@ -235,6 +235,16 @@ fileserver via srvtls using t9fs service (see
 the arguments are the same as
 .BR tcp .
 .TP 8
+.BR virtio
+connect to the 9P server named by the mount tag
+.I device
+(see
+.IR virtio9p (3)).
+For example,
+.B nobootprompt=virtio!root
+boots from the tag
+.BR root .
+.TP 8
 .BR local
 connect to the local file system.
 The 

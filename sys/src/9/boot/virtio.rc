@@ -1,0 +1,14 @@
+#!/bin/rc
+
+fn configvirtio {
+	bind -qa '#9' /dev
+}
+
+fn connectvirtio {
+	if(! ~ $#* 1)
+		fatal 'virtio needs a mount tag'
+	echo 0 <>/dev/virtio9p/$1 >/srv/boot || fatal $status
+}
+
+mvirtio=(configvirtio connectvirtio)
+mt=(mvirtio $mt)
