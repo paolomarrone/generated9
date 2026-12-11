@@ -63,8 +63,9 @@ interrupts go through the monitor loop.
 
 There are at most 4096 guest resources, 64 MiB backing per resource,
 32 host contexts and 256 MiB backing per context. Allocation contexts count
-toward the limit. Resource data files open on first access. Scatter lists
-and readback use copies. Partial readback preserves bytes outside the box.
+toward the limit. Resource data files open on first access. Transfers of
+buffers and common 32-bit images with an explicit stride copy only the
+affected span. Partial readback preserves bytes outside the box.
 
 The first visible flush reads the whole scanout. Later flushes read only
 the damaged area and wake the display process. Legacy framebuffers poll
@@ -87,7 +88,8 @@ backpressure as audio(3) does; a blocked pipe can delay control and reset.
 Tests
 
 mk test needs no VMX hardware or display. It checks instruction decoding,
-registers, APICs, timers, VirtIO queues, disk I/O, sound and partial scanouts.
+registers, APICs, timers, VirtIO queues, disk I/O, sound, GPU transfers
+and partial scanouts.
 
 Device tests require VMX on the generated9 host:
 

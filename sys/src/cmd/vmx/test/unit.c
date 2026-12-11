@@ -602,7 +602,7 @@ disk(void)
 void
 threadmain(int, char **)
 {
-	extern void scanout(void);
+	extern void scanout(void), gpu(void);
 	int i;
 
 	ncpu = 2;
@@ -630,6 +630,7 @@ threadmain(int, char **)
 	virtiotransport();
 	disk();
 	sound();
+	gpu();
 	scanout();
 	print("PASS: MMIO decoding, MSRs, APIC priority, timers, IPI and I/O APIC\n");
 	threadexitsall(nil);

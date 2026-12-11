@@ -50,7 +50,7 @@ struct Gres {
 	Gmem *mem;
 	Gctx *owner;
 	Glink *link;
-	Gres *next;
+	Gres *next, *qnext;
 };
 struct Vgpu {
 	QLock;
@@ -58,7 +58,7 @@ struct Vgpu {
 	uchar *caps, *pixels;
 	int ncaps, width, height, nres;
 	Gctx *ctx, *pool;
-	Gres *res, *scanout;
+	Gres *res[256], *queries, *scanout;
 	Rectangle view;
 	int redraw;
 };
@@ -122,14 +122,16 @@ findctx(Vgpu *g, u32int id)
 	return nil;
 }
 
-static Gres*
-findres(Vgpu *g, u32int id)
+/* Return the link for lookup, insertion or removal. */
+static Gres**
+reslink(Vgpu *g, u32int id)
 {
-	Gres *r;
+	Gres **p;
 
-	for(r=g->res; r != nil; r=r->next)
-		if(r->id == id) return r;
-	return nil;
+	for(p=&g->res[id % nelem(g->res)]; *p != nil; p=&(*p)->next)
+		if((*p)->id == id)
+			break;
+	return p;
 }
 
 static int
@@ -191,15 +193,19 @@ blank(Vgpu *g)
 }
 
 static void
-freeres(Vgpu *g, Gres *r)
+freeres(Vgpu *g, Gres **p)
 {
-	Gres **p;
+	Gres *r;
 
+	r = *p;
+	*p = r->next;
 	if(g->scanout == r) blank(g);
 	while(r->link != nil) detach(r, r->link->ctx);
 	freehost(g,r);
-	for(p=&g->res; *p != r; p=&(*p)->next) {}
-	*p = r->next;
+	if(r->query){
+		for(p=&g->queries; *p != r; p=&(*p)->qnext) {}
+		*p = r->qnext;
+	}
 	g->nres--;
 	free(r->mem);
 	free(r);
@@ -272,7 +278,7 @@ openres(Gres *r)
 
 /* Preserve bytes outside a transferred box without interpreting its format. */
 static int
-backing(Gres *r, int read, ulong off, ulong len)
+backing(Gres *r, int read, uvlong off, uvlong len)
 {
 	ulong pos, skip, n;
 	int i;
@@ -313,15 +319,33 @@ query(Gres *r, int read)
 }
 
 static int
+rgba32(Gres *r)
+{
+	return r->desc[1] == 1 || r->desc[1] == 2 || r->desc[1] == 67 || r->desc[1] == 134;
+}
+
+static int
 transfer(Gres *r, Gctx *c, u32int *box, uvlong off, u32int level, u32int stride, u32int layer, int read)
 {
-	if(off >= r->backing || backing(r,0,0,r->backing) < 0) return -1;
+	uvlong len;
+
+	if(off >= r->backing) return -1;
+	/* Include gaps between rows so a download preserves their contents. */
+	len = r->backing - off;
+	if(r->desc[0] == 0)
+		len = box[3];
+	else if(r->desc[0] == 2 && rgba32(r) && stride != 0 && box[5] == 1){
+		len = (uvlong)box[3]*4;
+		if(len > stride || box[4] == 0) return -1;
+		len += (uvlong)(box[4]-1)*stride;
+	}
+	if(backing(r,0,off,len) < 0) return -1;
 	if(c == nil) c = r->owner;
 	if(fprint(c->ctl, "%s %ud %ud %ud %ud %ud %ud %ud %ud %llud %ud %ud",
 		read ? "download" : "upload", r->host, level,
 		box[0],box[1],box[2],box[3],box[4],box[5],off,stride,layer) < 0)
 		return -1;
-	return read ? backing(r,1,0,r->backing) : 0;
+	return read ? backing(r,1,off,len) : 0;
 }
 
 static int
@@ -330,9 +354,13 @@ mapres(Vgpu *g, Gctx *c, u32int *p, int query)
 	Gres *r;
 
 	if(*p == 0) return 0;
-	r = findres(g, *p);
+	r = *reslink(g, *p);
 	if(r == nil || r->host == 0 || !attached(r, c)) return -1;
-	if(query) r->query = 1;
+	if(query && !r->query){
+		r->query = 1;
+		r->qnext = g->queries;
+		g->queries = r;
+	}
 	*p = r->host;
 	return 0;
 }
@@ -388,12 +416,12 @@ submit(Vgpu *g, Gctx *c, u32int *p, int words)
 		p += n+1;
 	}
 	/* Mesa resets query state through the guest mapping before reusing it. */
-	for(r=g->res; r != nil; r=r->next)
-		if(r->query && r->mem != nil && attached(r,c) && query(r,0) < 0) return -1;
+	for(r=g->queries; r != nil; r=r->qnext)
+		if(r->mem != nil && attached(r,c) && query(r,0) < 0) return -1;
 	/* Each write is fenced, including writes to query backing memory. */
 	if(write(c->cmd, start, words*4) != words*4) return -1;
-	for(r=g->res; r != nil; r=r->next)
-		if(r->query && r->mem != nil && attached(r,c) && query(r,1) < 0) return -1;
+	for(r=g->queries; r != nil; r=r->qnext)
+		if(r->mem != nil && attached(r,c) && query(r,1) < 0) return -1;
 	return 0;
 }
 
@@ -420,7 +448,7 @@ pixels(Vgpu *g, Gres *r, Rectangle a)
 	h = Dy(a);
 	if(w*h*4 > r->size)
 		return -1;
-	if(r->desc[1] != 1 && r->desc[1] != 2 && r->desc[1] != 67 && r->desc[1] != 134)
+	if(!rgba32(r))
 		return -1;
 	if(openres(r) < 0
 	|| fprint(r->owner->ctl, "download %ud 0 %d %d 0 %d %d 1 0 %d 0", r->host,a.min.x,a.min.y,w,h,w*4) < 0
@@ -438,7 +466,7 @@ static int
 control(Vgpu *g, uchar *buf, int n, uchar *reply, int *nr)
 {
 	u32int *p, op, id, box[6];
-	Gres *r;
+	Gres *r, **rp;
 	Gctx *c, **cp;
 	Glink *l;
 	Gmem *mem;
@@ -449,9 +477,8 @@ control(Vgpu *g, uchar *buf, int n, uchar *reply, int *nr)
 
 	p = (u32int*)buf;
 	op = p[0];
-	c = findctx(g, p[4]);
+	c = p[4] == 0 ? nil : findctx(g, p[4]);
 	id = n >= 28 ? p[6] : 0;
-	r = findres(g, id);
 	switch(op){
 	case 0x100:	/* GET_DISPLAY_INFO */
 		*nr = 24+16*24;
@@ -480,13 +507,16 @@ control(Vgpu *g, uchar *buf, int n, uchar *reply, int *nr)
 		return Ok;
 	case 0x201:	/* CTX_DESTROY */
 		if(n != 24 || c == nil) return Badcontext;
-		for(r=g->res; r != nil; r=r->next) detach(r,c);
+		for(i=0; i<nelem(g->res); i++)
+			for(r=g->res[i]; r != nil; r=r->next)
+				detach(r,c);
 		for(cp=&g->ctx; *cp != c; cp=&(*cp)->next) {}
 		*cp = c->next;
 		freectx(c);
 		return Ok;
 	case 0x101: case 0x204:	/* RESOURCE_CREATE_2D / 3D */
-		if(id == 0 || r != nil || n != (op == 0x101 ? 40 : 72)) return Badarg;
+		rp = reslink(g,id);
+		if(id == 0 || *rp != nil || n != (op == 0x101 ? 40 : 72)) return Badarg;
 		if(g->nres == Maxres) return Nomem;
 		r = emalloc(sizeof(*r));
 		r->id = id;
@@ -500,15 +530,16 @@ control(Vgpu *g, uchar *buf, int n, uchar *reply, int *nr)
 			r->desc[4] = p[9];
 			r->desc[5] = r->desc[6] = r->desc[9] = 1;
 		}
-		r->next = g->res;
-		g->res = r;
+		*rp = r;
 		g->nres++;
 		return Ok;
 	case 0x102:	/* RESOURCE_UNREF */
-		if(n != 32 || r == nil) return Badresource;
-		freeres(g,r);
+		rp = reslink(g,id);
+		if(n != 32 || *rp == nil) return Badresource;
+		freeres(g,rp);
 		return Ok;
 	case 0x106:	/* ATTACH_BACKING */
+		r = *reslink(g,id);
 		if(n < 32 || r == nil || r->mem != nil) return Badarg;
 		count = p[7];
 		if(count < 1 || count > (n-32)/16 || 32+16*count != n) return Badarg;
@@ -534,12 +565,14 @@ control(Vgpu *g, uchar *buf, int n, uchar *reply, int *nr)
 		r->nmem = count+1;
 		return Ok;
 	case 0x107:
+		r = *reslink(g,id);
 		if(n != 32 || r == nil) return Badresource;
 		free(r->mem);
 		r->mem = nil;
 		r->nmem = r->backing = 0;
 		return Ok;
 	case 0x202: case 0x203:	/* CTX_ATTACH / DETACH_RESOURCE */
+		r = *reslink(g,id);
 		if(n != 32 || r == nil) return Badresource;
 		if(c == nil) return Badcontext;
 		if(op == 0x203) detach(r,c);
@@ -553,13 +586,13 @@ control(Vgpu *g, uchar *buf, int n, uchar *reply, int *nr)
 		return Ok;
 	case 0x105:	/* TRANSFER_TO_HOST_2D */
 		if(n != 56) return Badarg;
-		r = findres(g,p[12]);
+		r = *reslink(g,p[12]);
 		if(r == nil) return Badresource;
 		box[0]=p[6]; box[1]=p[7]; box[2]=0; box[3]=p[8]; box[4]=p[9]; box[5]=1;
 		return transfer(r,nil,box,GET64(buf,40),0,r->desc[3]*4,0,0) < 0 ? Err : Ok;
 	case 0x205: case 0x206:	/* TRANSFER_TO / FROM_HOST_3D */
 		if(n != 72) return Badarg;
-		r = findres(g,p[14]);
+		r = *reslink(g,p[14]);
 		if(r == nil) return Badresource;
 		if(p[4] != 0 && (c == nil || !attached(r,c))) return Badcontext;
 		return transfer(r,c,p+6,GET64(buf,48),p[15],p[16],p[17],op == 0x206) < 0 ? Err : Ok;
@@ -570,7 +603,7 @@ control(Vgpu *g, uchar *buf, int n, uchar *reply, int *nr)
 	case 0x103:	/* SET_SCANOUT */
 		if(n != 48 || p[10] != 0) return Badscanout;
 		if(p[11] == 0){ blank(g); return Ok; }
-		r = findres(g,p[11]);
+		r = *reslink(g,p[11]);
 		if(r == nil || resrect(r, p+6, &a) < 0 || Dx(a) == 0 || Dy(a) == 0
 		|| Dx(a) > g->width || Dy(a) > g->height) return Badarg;
 		if(r != g->scanout || !eqrect(a, g->view))
@@ -580,7 +613,7 @@ control(Vgpu *g, uchar *buf, int n, uchar *reply, int *nr)
 		return Ok;
 	case 0x104:	/* RESOURCE_FLUSH */
 		if(n != 48) return Badarg;
-		r = findres(g,p[10]);
+		r = *reslink(g,p[10]);
 		if(r == nil) return Badresource;
 		if(r != g->scanout) return Ok;
 		if(resrect(r, p+6, &a) < 0) return Badarg;
@@ -595,7 +628,7 @@ control(Vgpu *g, uchar *buf, int n, uchar *reply, int *nr)
 	case 0x300: case 0x301:	/* UPDATE / MOVE_CURSOR */
 		if(n != 56 || p[6] != 0) return Badscanout;
 		if(op == 0x300 && p[10] != 0){
-			r = findres(g,p[10]);
+			r = *reslink(g,p[10]);
 			if(r == nil || r->desc[3] != 64 || r->desc[4] != 64 || p[11] >= 64 || p[12] >= 64) return Badarg;
 			if(pixels(g, r, Rect(0, 0, 64, 64)) < 0) return Err;
 		}
@@ -657,11 +690,14 @@ gpureset(VIODev *d)
 {
 	Vgpu *g;
 	Gctx *c;
+	int i;
 
 	g = d->aux;
 	qlock(g);
 	blank(g);
-	while(g->res != nil) freeres(g,g->res);
+	for(i=0; i<nelem(g->res); i++)
+		while(g->res[i] != nil)
+			freeres(g,&g->res[i]);
 	while((c=g->ctx) != nil){ g->ctx=c->next; freectx(c); }
 	while((c=g->pool) != nil){ g->pool=c->next; freectx(c); }
 	qunlock(g);
