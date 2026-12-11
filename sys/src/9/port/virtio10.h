@@ -78,3 +78,4 @@ void vout32(Vio *, int, u32int);
 void vout64(Vio *, int, u64int);
 void virtiounmap(Vio *, usize);
 Vio* virtiomapregs(Pcidev *, int, int, Vio *);
+int viopcicap(Pcidev *, int);

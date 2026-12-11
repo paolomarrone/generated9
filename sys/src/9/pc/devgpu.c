@@ -273,22 +273,11 @@ command(u32int *req, int n)
 }
 
 static int
-matchcap(Pcidev *p, int cap, int off, int typ)
-{
-	int bar;
-
-	if(cap != 9 || pcicfgr8(p, off+3) != typ)
-		return 1;
-	bar = pcicfgr8(p, off+4);
-	return bar >= nelem(p->mem) || p->mem[bar].size == 0;
-}
-
-static int
 mapcap(int typ, int size, Vio *v)
 {
 	int cap;
 
-	cap = pcienumcaps(gpu.pci, matchcap, typ);
+	cap = viopcicap(gpu.pci, typ);
 	if(virtiomapregs(gpu.pci, cap, size, v) == nil)
 		error("gpu missing PCI capability");
 	return cap;

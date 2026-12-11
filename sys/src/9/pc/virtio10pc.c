@@ -132,3 +132,20 @@ virtiomapregs(Pcidev *p, int cap, int size, Vio *v)
 
 	return v;	
 }
+
+static int
+matchcap(Pcidev *p, int cap, int off, int typ)
+{
+	int bar;
+
+	if(cap != 9 || pcicfgr8(p, off+3) != typ)
+		return 1;
+	bar = pcicfgr8(p, off+4);
+	return bar >= nelem(p->mem) || p->mem[bar].size == 0;
+}
+
+int
+viopcicap(Pcidev *p, int type)
+{
+	return pcienumcaps(p, matchcap, type);
+}
