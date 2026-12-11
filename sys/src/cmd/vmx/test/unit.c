@@ -506,6 +506,7 @@ virtiotransport(void)
 void
 threadmain(int, char **)
 {
+	extern void scanout(void);
 	int i;
 
 	ncpu = 2;
@@ -532,6 +533,7 @@ threadmain(int, char **)
 	x2apic();
 	virtiotransport();
 	sound();
+	scanout();
 	print("PASS: MMIO decoding, MSRs, APIC priority, timers, IPI and I/O APIC\n");
 	threadexitsall(nil);
 }

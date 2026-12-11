@@ -11,7 +11,6 @@ VMOFILES=\
 	io.$O \
 	apic.$O \
 	ide.$O \
-	vga.$O \
 	pci.$O \
 	virtio.$O \
 	viogpu.$O \
@@ -20,7 +19,7 @@ VMOFILES=\
 	9p.$O \
 	x86.$O \
 
-OFILES=vmx.$O nanosec.$O $VMOFILES
+OFILES=vmx.$O nanosec.$O vga.$O $VMOFILES
 
 </sys/src/cmd/mkone
 
@@ -39,11 +38,14 @@ $O.vmxgdb: vmxgdb.$O
 test:V: $O.out $TESTDEP
 	test/$O.out
 
-test/$O.out: test/unit.$O $VMOFILES
+test/$O.out: test/unit.$O test/vga.$O $VMOFILES
 	$LD $LDFLAGS -o $target $prereq
 
 test/unit.$O: test/unit.c test/sound.c vmx.c $HFILES
 	$CC $CFLAGS -o $target test/unit.c
+
+test/vga.$O: test/vga.c vga.c $HFILES
+	$CC $CFLAGS -o $target test/vga.c
 
 test/$O.plan9: test/plan9.$O
 	$LD $LDFLAGS -o $target $prereq
