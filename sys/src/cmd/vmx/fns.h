@@ -53,7 +53,7 @@ int mkvionet(char *);
 int mkvioblk(char *);
 int mkviogpu(char *);
 int mkviosnd(char *);
-void vgapresent(uchar *, int, int);
+uchar *vgapresent(uchar *, struct Rectangle, struct Rectangle);
 void vgacursor(int, int, int, uchar *, int, int);
 int mkideblk(char *);
 char* rcflush(int);

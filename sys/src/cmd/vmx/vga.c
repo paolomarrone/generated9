@@ -32,7 +32,8 @@ extern u8int mouseactive;
 static uchar *sfb;	/* packed snapshot, independent of the guest's scanline pitch */
 static uchar *gpufb;
 static VgaMode gpumode;
-static int gpudirty, gpuchange;
+static Rectangle gpudamage;
+static int cursorchange, gpuchange;
 static Image *gpucursor;
 static Point gpupos, gpuhot;
 static Channel *drawch;
@@ -572,14 +573,20 @@ drawfb(uchar *base, int pitch, int redraw)
 {
 	Rectangle upd;
 	uchar *p, *q;
-	int y, changed;
+	int y, end, changed;
 
-	upd = Rect(0, 0, curmode->w, 0);
+	y = 0;
+	end = curmode->h;
+	if(curmode == &gpumode && !redraw){
+		y = gpudamage.min.y;
+		end = gpudamage.max.y;
+	}
+	upd = Rect(0, y, curmode->w, y);
 	changed = 0;
-	for(y = 0; y <= curmode->h; y++){
+	for(; y <= end; y++){
 		p = base + y * pitch;
 		q = sfb + y * curmode->hbytes;
-		if(y < curmode->h && (redraw || memcmp(p, q, curmode->hbytes) != 0)){
+		if(y < end && (redraw || memcmp(p, q, curmode->hbytes) != 0)){
 			memmove(q, p, curmode->hbytes);
 			upd.max.y = y + 1;
 		}else{
@@ -642,9 +649,7 @@ drawproc(void *)
 			screeninit((event & 2) != 0);
 		}
 		if(curmode == &gpumode){
-			if(gpudirty || event != 0){
-				if((gpudirty & 1) != 0 || event != 0)
-					drawfb(gpufb,curmode->hbytes,event != 0);
+			if(drawfb(gpufb, gpumode.hbytes, event != 0) || cursorchange){
 				/* img holds the scanout without the cursor. */
 				if(event == 0 && rectclip(&cursor,picr))
 					draw(screen,cursor,img,nil,subpt(cursor.min,picr.min));
@@ -659,8 +664,9 @@ drawproc(void *)
 					}
 				}
 				flushimage(display,1);
-				gpudirty = 0;
 			}
+			gpudamage = ZR;
+			cursorchange = 0;
 		}else if(curmode == &textmode)
 			drawtext();
 		else if(drawfb(fb,curhbytes,event != 0))
@@ -672,24 +678,44 @@ drawproc(void *)
 	}
 }
 
-/* VirtIO scanout shares the existing window, input and presentation path. */
-void
-vgapresent(uchar *p, int w, int h)
+/* Both buffers hold maxw*maxh pixels. Return the one free for reuse. */
+uchar*
+vgapresent(uchar *p, Rectangle view, Rectangle r)
 {
+	uchar *old;
+	int w, h, y, n;
+
 	qlock(&vga);
-	if(gpufb == nil) gpufb = emalloc(maxw*maxh*4);
-	if(gpumode.w != w || gpumode.h != h) gpuchange = 1;
-	gpumode.w = w;
-	gpumode.h = h;
-	gpumode.hbytes = w*4;
-	gpumode.chan = XRGB32;
-	if(p != nil) memmove(gpufb,p,w*h*4);
-	else memset(gpufb,0,w*h*4);
+	if(eqrect(r, view)){
+		w = Dx(view);
+		h = Dy(view);
+		if(gpufb == nil)
+			gpufb = emalloc(maxw*maxh*4);
+		if(gpumode.w != w || gpumode.h != h)
+			gpuchange = 1;
+		gpumode.w = w;
+		gpumode.h = h;
+		gpumode.hbytes = w*4;
+		gpumode.chan = XRGB32;
+		old = gpufb;
+		gpufb = p;
+		p = old;
+		gpudamage = Rect(0, 0, w, h);
+	}else{
+		r = rectsubpt(r, view.min);
+		n = Dx(r)*4;
+		for(y = r.min.y; y < r.max.y; y++)
+			memmove(gpufb + y*gpumode.hbytes + r.min.x*4, p + (y-r.min.y)*n, n);
+		if(Dy(gpudamage) == 0)
+			gpudamage = r;
+		else
+			combinerect(&gpudamage, r);
+	}
 	nextmode = &gpumode;
-	nexthbytes = w*4;
-	gpudirty |= 1;
+	nexthbytes = gpumode.hbytes;
 	qunlock(&vga);
 	nbsendul(drawch, 0);
+	return p;
 }
 
 void
@@ -707,7 +733,7 @@ vgacursor(int x, int y, int update, uchar *p, int hotx, int hoty)
 				sysfatal("GPU cursor: %r");
 		}
 	}
-	gpudirty |= 2;
+	cursorchange = 1;
 	qunlock(&vga);
 	nbsendul(drawch, 0);
 }

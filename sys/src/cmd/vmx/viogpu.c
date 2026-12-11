@@ -2,6 +2,7 @@
 #include <u.h>
 #include <libc.h>
 #include <thread.h>
+#include <draw.h>
 #include "dat.h"
 #include "fns.h"
 #include "virtio.h"
@@ -58,7 +59,8 @@ struct Vgpu {
 	int ncaps, width, height, nres;
 	Gctx *ctx, *pool;
 	Gres *res, *scanout;
-	u32int x, y, w, h;
+	Rectangle view;
+	int redraw;
 };
 
 static u32int
@@ -183,7 +185,9 @@ blank(Vgpu *g)
 {
 	g->scanout = nil;
 	vgacursor(0,0,1,nil,0,0);
-	vgapresent(nil,g->width,g->height);
+	g->view = Rect(0, 0, g->width, g->height);
+	memset(g->pixels, 0, g->width*g->height*4);
+	g->pixels = vgapresent(g->pixels, g->view, g->view);
 }
 
 static void
@@ -394,19 +398,32 @@ submit(Vgpu *g, Gctx *c, u32int *p, int words)
 }
 
 static int
-pixels(Vgpu *g, Gres *r, int x, int y, int w, int h)
+resrect(Gres *r, u32int *p, Rectangle *a)
 {
-	int i;
+	uvlong x, y;
+
+	x = (uvlong)p[0]+p[2];
+	y = (uvlong)p[1]+p[3];
+	if(x > r->desc[3] || y > r->desc[4] || (int)x < 0 || (int)y < 0)
+		return -1;
+	*a = Rect(p[0], p[1], x, y);
+	return 0;
+}
+
+static int
+pixels(Vgpu *g, Gres *r, Rectangle a)
+{
+	int i, w, h;
 	uchar *p, t;
 
-	if(w < 1 || h < 1 || w > g->width || h > g->height
-	|| x < 0 || y < 0 || x+w > r->desc[3] || y+h > r->desc[4]
-	|| w*h*4 > r->size)
+	w = Dx(a);
+	h = Dy(a);
+	if(w*h*4 > r->size)
 		return -1;
 	if(r->desc[1] != 1 && r->desc[1] != 2 && r->desc[1] != 67 && r->desc[1] != 134)
 		return -1;
 	if(openres(r) < 0
-	|| fprint(r->owner->ctl, "download %ud 0 %d %d 0 %d %d 1 0 %d 0", r->host,x,y,w,h,w*4) < 0
+	|| fprint(r->owner->ctl, "download %ud 0 %d %d 0 %d %d 1 0 %d 0", r->host,a.min.x,a.min.y,w,h,w*4) < 0
 	|| pread(r->fd, g->pixels, w*h*4, 0) != w*h*4)
 		return -1;
 	if(r->desc[1] == 67 || r->desc[1] == 134)
@@ -425,6 +442,7 @@ control(Vgpu *g, uchar *buf, int n, uchar *reply, int *nr)
 	Gctx *c, **cp;
 	Glink *l;
 	Gmem *mem;
+	Rectangle a;
 	uvlong addr, size;
 	int i, count;
 	ulong len;
@@ -553,26 +571,33 @@ control(Vgpu *g, uchar *buf, int n, uchar *reply, int *nr)
 		if(n != 48 || p[10] != 0) return Badscanout;
 		if(p[11] == 0){ blank(g); return Ok; }
 		r = findres(g,p[11]);
-		if(r == nil || p[8] == 0 || p[9] == 0 || p[8] > g->width || p[9] > g->height
-		|| (uvlong)p[6]+p[8] > r->desc[3] || (uvlong)p[7]+p[9] > r->desc[4]) return Badarg;
+		if(r == nil || resrect(r, p+6, &a) < 0 || Dx(a) == 0 || Dy(a) == 0
+		|| Dx(a) > g->width || Dy(a) > g->height) return Badarg;
+		if(r != g->scanout || !eqrect(a, g->view))
+			g->redraw = 1;
 		g->scanout = r;
-		g->x=p[6]; g->y=p[7]; g->w=p[8]; g->h=p[9];
+		g->view = a;
 		return Ok;
 	case 0x104:	/* RESOURCE_FLUSH */
 		if(n != 48) return Badarg;
 		r = findres(g,p[10]);
 		if(r == nil) return Badresource;
-		if(r == g->scanout){
-			if(pixels(g,r,g->x,g->y,g->w,g->h) < 0) return Err;
-			vgapresent(g->pixels,g->w,g->h);
-		}
+		if(r != g->scanout) return Ok;
+		if(resrect(r, p+6, &a) < 0) return Badarg;
+		if(Dx(a) == 0 || Dy(a) == 0 || !rectclip(&a, g->view)) return Ok;
+		/* A new scanout has no previous pixels outside the damage. */
+		if(g->redraw)
+			a = g->view;
+		if(pixels(g, r, a) < 0) return Err;
+		g->pixels = vgapresent(g->pixels, g->view, a);
+		g->redraw = 0;
 		return Ok;
 	case 0x300: case 0x301:	/* UPDATE / MOVE_CURSOR */
 		if(n != 56 || p[6] != 0) return Badscanout;
 		if(op == 0x300 && p[10] != 0){
 			r = findres(g,p[10]);
 			if(r == nil || r->desc[3] != 64 || r->desc[4] != 64 || p[11] >= 64 || p[12] >= 64) return Badarg;
-			if(pixels(g,r,0,0,64,64) < 0) return Err;
+			if(pixels(g, r, Rect(0, 0, 64, 64)) < 0) return Err;
 		}
 		vgacursor(p[7],p[8],op == 0x300,p[10] ? g->pixels : nil,p[11],p[12]);
 		return Ok;
@@ -635,10 +660,10 @@ gpureset(VIODev *d)
 
 	g = d->aux;
 	qlock(g);
+	blank(g);
 	while(g->res != nil) freeres(g,g->res);
 	while((c=g->ctx) != nil){ g->ctx=c->next; freectx(c); }
 	while((c=g->pool) != nil){ g->pool=c->next; freectx(c); }
-	blank(g);
 	qunlock(g);
 }
 
