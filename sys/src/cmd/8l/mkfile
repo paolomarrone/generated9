@@ -16,6 +16,10 @@ HFILES=\
 	../cc/compat.h\
 	../8c/8.out.h\
 
+CLEANFILES=\
+	enam.c\
+	cnam.c\
+
 BIN=/$objtype/bin
 CFILES=${OFILES:%.$O=%.c}
 CFILES=${CFILES:enam.c=../8c/enam.c}

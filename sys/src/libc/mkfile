@@ -12,7 +12,7 @@ all install:V:
 	}
 
 clean:V:
-	for(i in $DIRS $OLDCPUS test)@{
+	for(i in $DIRS $OLDCPUS test ucd)@{
 		echo $i
 		cd $i
 		mk $MKFLAGS clean

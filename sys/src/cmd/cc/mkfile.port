@@ -4,6 +4,10 @@ D=${T:%=%c}
 
 default:V: $O.out
 
+CLEANFILES=\
+	enam.c\
+	cnam.c\
+
 $LIB:	../cc/cc.h
 	cd ../cc
 	mk install

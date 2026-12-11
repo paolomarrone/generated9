@@ -2,6 +2,9 @@
 
 LIB=/$objtype/lib/libscribble.a
 
+CLEANFILES=\
+	syms\
+
 OFILES=\
 	li_recognizer.$O\
 	hre_api.$O\

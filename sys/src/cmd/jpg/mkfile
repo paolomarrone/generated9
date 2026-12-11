@@ -27,6 +27,10 @@ HFILES=imagefile.h\
 
 LIB=
 
+CLEANFILES=\
+	rgbv.h\
+	ycbcr.h\
+
 BIN=/$objtype/bin
 
 </sys/src/cmd/mkmany
@@ -59,8 +63,3 @@ rgbv.h:	rgbrgbv.c
 	$c^c rgbrgbv.c
 	$c^l -o $c.rgbrgbv rgbrgbv.$c
 	./$c.rgbrgbv > rgbv.h
-
-nuke:V:	nuke-headers
-
-nuke-headers:V:
-	rm -f rgbv.h ycbcr.h

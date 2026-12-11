@@ -1,6 +1,5 @@
 </$objtype/mkfile
 
-BIN=/$objtype/bin
 TARG=6l
 OFILES=\
 	asm.$O\
@@ -16,7 +15,11 @@ HFILES=\
 	l.h\
 	../6c/6.out.h\
 
+CLEANFILES=\
+	enam.c\
+	cnam.c\
 
+BIN=/$objtype/bin
 </sys/src/cmd/mkone
 
 ../6c/enam.c: ../6c/6.out.h

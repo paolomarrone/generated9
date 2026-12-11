@@ -14,11 +14,7 @@ $LIB:
 	cd libplot
 	mk install
 
-clean:V:
-	rm -f *.[$OS] [$OS].out y.tab.? y.debug y.output $TARG
+nuke clean:V:
+	rm -f *.[$OS] [$OS].out y.tab.? y.debug y.output $TARG libplot.a[$OS]
 	cd libplot
 	mk clean
-
-nuke:V:
-	mk clean
-	rm -f libplot.a[$OS]

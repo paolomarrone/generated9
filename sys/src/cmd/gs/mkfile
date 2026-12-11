@@ -162,7 +162,7 @@ libinstall:V:
 	cp lib/* /sys/lib/ghostscript
 
 nuke clean:V:
-	rm -f *.[$OS] obj/* [$OS].out y.tab.? y.debug y.output $TARG src/plan9.mak
+	rm -f *.[$OS] obj/* [$OS].out y.tab.? y.debug y.output $TARG src/plan9.mak $objtype.h
 
 #################################################################################
 

@@ -36,5 +36,5 @@ picy.c:	y.tab.c
 picl.c:	picl.lx
 	$LEX -t $prereq > $target
 
-clean:V:
+nuke clean:V:
 	rm -f *.[$OS] [$OS].out y.tab.? y.debug $TARG picy.c picl.c

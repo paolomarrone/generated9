@@ -27,5 +27,5 @@ FACES=\
 
 blabs.$O: $FACES
 
-clean:V:
+nuke clean:V:
 	rm -f *.[$OS] [$OS].out y.tab.? y.debug y.output $TARG *.bits

@@ -29,6 +29,9 @@ $O.%:V:	%.$O $OFILES $LIB
 
 # [$OS].??* avoids file names like 9.h
 nuke:V:
+	for(t in $TEST)
+		if(test -d $t)
+			@{cd $t && mk $MKFLAGS nuke}
 	rm -f *.[$OS] y.tab.? lex.yy.c y.debug y.output [$OS].??* *.acid $TARG $CLEANFILES
 
 clean:V:

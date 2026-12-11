@@ -16,6 +16,10 @@ HFILES=\
 	../2c/2.out.h\
 	../cc/compat.h\
 
+CLEANFILES=\
+	enam.c\
+	cnam.c\
+
 BIN=/$objtype/bin
 </sys/src/cmd/mkone
 

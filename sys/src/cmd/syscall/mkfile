@@ -14,5 +14,5 @@ SYSCALL=/sys/src/libc/9syscall/sys.h
 tab.h:	$SYSCALL mktab.awk
 	./mktab.awk $SYSCALL >$target
 
-clean:V:
+nuke clean:V:
 	rm -f *.[$OS] [$OS].out $TARG $HFILES

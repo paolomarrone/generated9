@@ -1,5 +1,8 @@
 </$objtype/mkfile
 
+CLEANFILES=\
+	edges.out\
+
 TEST=\
 	edges
 

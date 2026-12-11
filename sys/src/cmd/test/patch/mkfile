@@ -3,7 +3,14 @@
 TEST=patch
 
 CLEANFILES=\
-	multifile.1.in.tmp\
-	multifile.2.in.tmp\
+	basic.out\
+	create.out\
+	header.out\
+	multifile1.in.tmp\
+	multifile1.out\
+	multifile2.in.tmp\
+	multifile2.out\
+	rej.out\
+	rej.rout\
 
 </sys/src/cmd/mktest

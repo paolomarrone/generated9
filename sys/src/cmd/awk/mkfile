@@ -18,18 +18,16 @@ HFILES=awk.h\
 
 YFILES=awkgram.y
 
-BIN=/$objtype/bin
+CLEANFILES=\
+	awkgram.c\
+	proctab.c\
+	$objtype.maketab\
 
+BIN=/$objtype/bin
 </sys/src/cmd/mkone
 
 y.tab.h awkgram.c:	$YFILES
 	$YACC -o awkgram.c $YFLAGS $prereq
-
-clean:V:
-	rm -f *.[$OS] [$OS].out *.maketab y.tab.? y.debug y.output $TARG
-
-nuke:V:
-	rm -f *.[$OS] [$OS].out *.maketab y.tab.? y.debug y.output awkgram.c proctab.c $TARG
 
 proctab.c:	$cputype.maketab
 	./$cputype.maketab >proctab.c

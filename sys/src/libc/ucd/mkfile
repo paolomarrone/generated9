@@ -42,5 +42,5 @@ $DATA:	mkrunetype.c $UCD
 		./$O.mkrunetype
 	}
 
-nuke:V:
+nuke clean:V:
 	rm -f $CLEANFILES $DATA [$OS].mkrunetype mkrunetype.[$OS]

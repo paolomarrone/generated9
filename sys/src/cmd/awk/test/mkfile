@@ -4,5 +4,5 @@ TEST=awk
 
 </sys/src/cmd/mktest
 
-clean:V:
+nuke clean:V:
 	rm -rf $CLEANFILES arnold-fixes foo*
