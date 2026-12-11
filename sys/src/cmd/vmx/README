@@ -59,7 +59,8 @@ interrupts go through the monitor loop.
 
 There are at most 4096 guest resources, 64 MiB backing per resource,
 32 host contexts and 256 MiB backing per context. Allocation contexts count
-toward the limit. Scatter lists and readback use copies; partial readback
+toward the limit. Resource data files open on first access.
+Scatter lists and readback use copies; partial readback
 preserves bytes outside the transfer box. GPU updates wake presentation;
 legacy framebuffers poll every 20 ms. There is no video decoding, Vulkan,
 resource blob transport or GPU passthrough. See gpu(3) and UPSTREAM.gpu.

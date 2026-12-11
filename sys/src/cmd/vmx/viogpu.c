@@ -29,6 +29,7 @@ typedef struct Vgpu Vgpu;
 struct Gctx {
 	u32int id, host;
 	int ctl, cmd, slot, nres;
+	char *root;
 	ulong bytes;
 	Gctx *next;
 };
@@ -83,6 +84,7 @@ newctx(Vgpu *g, u32int id)
 
 	c = emalloc(sizeof(*c));
 	c->id = id;
+	c->root = g->root;
 	path = smprint("%s/clone", g->root);
 	c->ctl = open(path, ORDWR);
 	free(path);
@@ -206,7 +208,6 @@ allocres(Vgpu *g, Gres *r, ulong size)
 	Gctx *c;
 	Glink *l;
 	u32int *d;
-	char *path;
 	char err[ERRMAX];
 
 	if(size == 0 || size > Maxbacking) return -1;
@@ -220,7 +221,8 @@ allocres(Vgpu *g, Gres *r, ulong size)
 	}
 	d = r->desc;
 	if(fprint(c->ctl, "resource %ud %ud %ud %ud %ud %ud %ud %ud %ud %ud %lud",
-		d[0],d[1],d[2],d[3],d[4],d[5],d[6],d[7],d[8],d[9],size) < 0){
+		d[0],d[1],d[2],d[3],d[4],d[5],d[6],d[7],d[8],d[9],size) < 0
+	|| (r->host = ctxinfo(c)) == 0){
 		if(c->nres == 0){
 			/* A new allocation context is still at the head of the pool. */
 			rerrstr(err,sizeof(err));
@@ -230,24 +232,38 @@ allocres(Vgpu *g, Gres *r, ulong size)
 		}
 		return -1;
 	}
-	r->host = ctxinfo(c);
 	r->owner = c;
 	r->size = size;
 	c->bytes += size;
 	c->nres++;
-	path = smprint("%s/%d/%ud", g->root, c->slot, r->host);
+	for(l=r->link; l != nil; l=l->next)
+		if(fprint(l->ctx->ctl, "attach %ud %ud", c->host, r->host) < 0){
+			rerrstr(err,sizeof(err));
+			freehost(g,r);
+			werrstr("%s",err);
+			return -1;
+		}
+	return 0;
+}
+
+/* Resources used only by VirGL commands need no open data file. */
+static int
+openres(Gres *r)
+{
+	Gctx *c;
+	char *path;
+
+	if(r->fd >= 0)
+		return r->fd;
+	c = r->owner;
+	if(c == nil)
+		return -1;
+	path = smprint("%s/%d/%ud", c->root, c->slot, r->host);
+	if(path == nil)
+		return -1;
 	r->fd = open(path, ORDWR);
 	free(path);
-	if(r->fd < 0) goto fail;
-	for(l=r->link; l != nil; l=l->next)
-		if(fprint(l->ctx->ctl, "attach %ud %ud", c->host, r->host) < 0)
-			goto fail;
-	return 0;
-fail:
-	rerrstr(err,sizeof(err));
-	freehost(g,r);
-	werrstr("%s",err);
-	return -1;
+	return r->fd;
 }
 
 /* Preserve bytes outside a transferred box without interpreting its format. */
@@ -257,7 +273,8 @@ backing(Gres *r, int read, ulong off, ulong len)
 	ulong pos, skip, n;
 	int i;
 
-	if(r->host == 0 || off > r->backing || len > r->backing-off) return -1;
+	if(off > r->backing || len > r->backing-off || openres(r) < 0)
+		return -1;
 	pos = 0;
 	for(i=0; i<r->nmem && len != 0; i++){
 		if(off >= pos+r->mem[i].size){ pos += r->mem[i].size; continue; }
@@ -382,13 +399,14 @@ pixels(Vgpu *g, Gres *r, int x, int y, int w, int h)
 	int i;
 	uchar *p, t;
 
-	if(r->host == 0 || w < 1 || h < 1 || w > g->width || h > g->height
+	if(w < 1 || h < 1 || w > g->width || h > g->height
 	|| x < 0 || y < 0 || x+w > r->desc[3] || y+h > r->desc[4]
 	|| w*h*4 > r->size)
 		return -1;
 	if(r->desc[1] != 1 && r->desc[1] != 2 && r->desc[1] != 67 && r->desc[1] != 134)
 		return -1;
-	if(fprint(r->owner->ctl, "download %ud 0 %d %d 0 %d %d 1 0 %d 0", r->host,x,y,w,h,w*4) < 0
+	if(openres(r) < 0
+	|| fprint(r->owner->ctl, "download %ud 0 %d %d 0 %d %d 1 0 %d 0", r->host,x,y,w,h,w*4) < 0
 	|| pread(r->fd, g->pixels, w*h*4, 0) != w*h*4)
 		return -1;
 	if(r->desc[1] == 67 || r->desc[1] == 134)
