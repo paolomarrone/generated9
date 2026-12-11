@@ -597,6 +597,57 @@ disk(void)
 	print("PASS: VirtIO disk scatter/gather, last sector, range errors and short reads\n");
 }
 
+/* One page per queue. Each request uses a pair of 64-byte buffers. */
+static void
+viosetup(VIODev *v, Region *r)
+{
+	int i;
+
+	memset(r->v,0,v->nqu*BY2PG);
+	vioreg(v,0,8,1,4);
+	vioreg(v,0,12,1,4);
+	vioreg(v,0,20,11,1);
+	for(i = 0; i < v->nqu; i++){
+		vioreg(v,0,22,i,2);
+		vioreg(v,0,24,32,2);
+		vioreg(v,0,32,r->start+i*BY2PG,4);
+		vioreg(v,0,40,r->start+i*BY2PG+512,4);
+		vioreg(v,0,48,r->start+i*BY2PG+640,4);
+		vioreg(v,0,28,1,2);
+		PUT16(v->qu[i].avail,0,USEDNOIRQ);
+	}
+	vioreg(v,0,20,15,1);
+}
+
+static uchar*
+viosubmit(VIODev *v, int qi, void *data, int n, int nr)
+{
+	VIOQueue *q;
+	uchar *p;
+	uvlong base;
+	int idx;
+
+	q = v->qu+qi;
+	p = (uchar*)q->desc;
+	base = q->descaddr;
+	idx = 2*(GET16(q->avail,2) % (q->size/2));
+	assert(n <= 64 && nr <= 64);
+	memmove(p+1024+idx*64,data,n);
+	memset(p+1024+(idx+1)*64,0xff,nr);
+	PUT64(p,idx*16,base+1024+idx*64);
+	PUT32(p,idx*16+8,n);
+	PUT16(p,idx*16+12,BUFCHAIN);
+	PUT16(p,idx*16+14,idx+1);
+	PUT64(p,(idx+1)*16,base+1024+(idx+1)*64);
+	PUT32(p,(idx+1)*16+8,nr);
+	PUT16(p,(idx+1)*16+12,BUFWR);
+	PUT16(q->avail,4+2*(GET16(q->avail,2)%q->size),idx);
+	coherence();
+	PUT16(q->avail,2,GET16(q->avail,2)+1);
+	q->notify(q);
+	return p+1024+(idx+1)*64;
+}
+
 #include "sound.c"
 
 void

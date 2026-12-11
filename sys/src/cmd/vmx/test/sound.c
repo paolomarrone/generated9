@@ -1,45 +1,12 @@
 /* Included by unit.c: exercise the sound device through real split queues. */
-static uchar *sndmem;
-static uvlong sndbase;
-
-static void
-sndsubmit(VIODev *v, int qi, void *data, int n, int nr)
-{
-	VIOQueue *q;
-	uchar *p;
-	uvlong base;
-	int idx;
-
-	q = v->qu+qi;
-	p = sndmem+qi*BY2PG;
-	base = sndbase+qi*BY2PG;
-	idx = 2*(GET16(q->avail,2) % (q->size/2));
-	assert(n <= 64 && nr <= 64);
-	memmove(p+1024+idx*64,data,n);
-	memset(p+1024+(idx+1)*64,0xff,nr);
-	PUT64(p,idx*16,base+1024+idx*64);
-	PUT32(p,idx*16+8,n);
-	PUT16(p,idx*16+12,BUFCHAIN);
-	PUT16(p,idx*16+14,idx+1);
-	PUT64(p,(idx+1)*16,base+1024+(idx+1)*64);
-	PUT32(p,(idx+1)*16+8,nr);
-	PUT16(p,(idx+1)*16+12,BUFWR);
-	PUT16(q->avail,4+2*(GET16(q->avail,2)%q->size),idx);
-	coherence();
-	PUT16(q->avail,2,GET16(q->avail,2)+1);
-	q->notify(q);
-}
-
 static uchar *
 sndcommand(VIODev *v, void *h, int n, u32int status)
 {
 	uchar *r;
-	int idx, count;
+	int count;
 
 	count = GET16(v->qu[0].avail,2);
-	idx = 2*(count % (v->qu[0].size/2));
-	r = sndmem+1024+(idx+1)*64;
-	sndsubmit(v,0,h,n,64);
+	r = viosubmit(v,0,h,n,64);
 	viowait(v->qu,count+1);
 	assert(GET32(r,0) == status);
 	return r;
@@ -53,27 +20,6 @@ sndsimple(VIODev *v, u32int cmd, u32int status)
 	PUT32(h,0,cmd);
 	PUT32(h,4,0);
 	sndcommand(v,h,sizeof h,status);
-}
-
-static void
-sndsetup(VIODev *v)
-{
-	int i;
-
-	memset(sndmem,0,4*BY2PG);
-	vioreg(v,0,8,1,4);
-	vioreg(v,0,12,1,4);
-	vioreg(v,0,20,11,1);
-	for(i = 0; i < 4; i++){
-		vioreg(v,0,22,i,2);
-		vioreg(v,0,24,32,2);
-		vioreg(v,0,32,sndbase+i*BY2PG,4);
-		vioreg(v,0,40,sndbase+i*BY2PG+512,4);
-		vioreg(v,0,48,sndbase+i*BY2PG+640,4);
-		vioreg(v,0,28,1,2);
-		PUT16(v->qu[i].avail,0,USEDNOIRQ);
-	}
-	vioreg(v,0,20,15,1);
 }
 
 static void
@@ -95,10 +41,9 @@ sound(void)
 	assert(v->pci->viddid == 0x10591af4);
 	assert(vioreg(v,1,132,0,4) == 1 && vioreg(v,1,136,0,1) == 1);
 	reg = mkregion(0x80010000,0x80014000,REGRWX);
-	sndmem = reg->v = emalloc(4*BY2PG);
-	reg->ve = sndmem+4*BY2PG;
-	sndbase = reg->start;
-	sndsetup(v);
+	reg->v = emalloc(4*BY2PG);
+	reg->ve = (uchar*)reg->v+4*BY2PG;
+	viosetup(v,reg);
 	memset(h,0,sizeof h);
 	PUT32(h,0,0x100); PUT32(h,8,1); PUT32(h,12,32);
 	r = sndcommand(v,h,16,0x8000);
@@ -123,7 +68,7 @@ sound(void)
 	sndsimple(v,0x102,0x8000);
 	PUT32(pcm,0,0);
 	for(i = 4; i < sizeof pcm; i++) pcm[i] = i;
-	sndsubmit(v,2,pcm,sizeof pcm,8);
+	viosubmit(v,2,pcm,sizeof pcm,8);
 	sleep(10);
 	assert(GET16(v->qu[2].used,2) == 0);
 	sndsimple(v,0x104,0x8000);
@@ -132,14 +77,13 @@ sound(void)
 	assert(memcmp(data,pcm+4,sizeof data) == 0);
 	sndcommand(v,h,24,0x8001);	/* parameters cannot change while running */
 	sndsimple(v,0x105,0x8000);
-	sndsubmit(v,2,pcm,sizeof pcm,8);
+	viosubmit(v,2,pcm,sizeof pcm,8);
 	sleep(10);
 	assert(GET16(v->qu[2].used,2) == 1);
 	sndsimple(v,0x104,0x8000);
 	viowait(v->qu+2,2);
-	sndsubmit(v,2,pcm,19,8);	/* incomplete frame */
+	r = viosubmit(v,2,pcm,19,8);	/* incomplete frame */
 	viowait(v->qu+2,3);
-	r = sndmem+2*BY2PG+1024+5*64;
 	assert(GET32(r,0) == 0x8003);
 	sndsimple(v,0x105,0x8000);
 	/* Fill the monitor channel: RELEASE must publish every completion first. */
@@ -147,7 +91,7 @@ sound(void)
 	memset(&note,0,sizeof note);
 	for(i = 0; i < 16; i++) send(notifch,&note);
 	PUT16(v->qu[2].avail,0,0);
-	for(i = 0; i < 16; i++) sndsubmit(v,2,pcm,sizeof pcm,8);
+	for(i = 0; i < 16; i++) viosubmit(v,2,pcm,sizeof pcm,8);
 	sndsimple(v,0x103,0x8000);
 	viowait(v->qu+2,19);
 	/* Reset must not wait for the worker blocked on that notification. */
@@ -162,7 +106,7 @@ sound(void)
 	assert(v->isrstat == 0);
 	/* A failed host open is reported, and START can be retried. */
 	close(fd);
-	sndsetup(v);
+	viosetup(v,reg);
 	sndsimple(v,0x104,0x8001);
 	sndcommand(v,h,24,0x8000);
 	sndsimple(v,0x102,0x8000);
@@ -171,7 +115,7 @@ sound(void)
 	assert(fd >= 0);
 	sndsimple(v,0x104,0x8000);
 	sndsimple(v,0x105,0x8000);
-	sndsubmit(v,2,pcm,sizeof pcm,8);
+	viosubmit(v,2,pcm,sizeof pcm,8);
 	vioreg(v,0,20,0,1);
 	assert(seek(fd,0,2) == 0);
 	close(fd);
