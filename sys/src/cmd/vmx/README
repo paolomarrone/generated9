@@ -131,6 +131,8 @@ omit --modules for built-ins. Zstd modules require Python 3.14.
 --cpus selects guest counts (default 1 2 4 8); --host-cpus selects the outer
 count (default 4). --host-cpus 2 --cpus 4 exercises oversubscription.
 --xapic tests nox2apic; --timeout sets seconds per guest (default 900).
+--share checks a read-only export and copies data between two srvfs
+mounts. It requires Linux 9p and 9pnet_virtio.
 
 Tests cover CPU count, atomics, floating point, timers, memory protection,
 fork isolation, concurrent disk I/O, hotplug and NMI delivery. SMP must use

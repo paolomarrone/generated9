@@ -54,6 +54,7 @@ def main():
     parser.add_argument("--timeout", type=int, default=900, help="seconds per guest")
     parser.add_argument("--host-cpus", type=int, default=4)
     parser.add_argument("--xapic", action="store_true", help="test Linux with nox2apic")
+    parser.add_argument("--share", action="store_true", help="test VirtIO 9P with srvfs")
     parser.add_argument("--host-kernel", type=pathlib.Path, default=ROOT / "sys/src/9/pc64/9pc64")
     args = parser.parse_args()
     apic = " nox2apic" if args.xapic else ""
@@ -75,7 +76,10 @@ def main():
     module_names = []
     if args.modules:
         files = []
-        for name in ("virtio_pci", "virtio_blk"):
+        drivers = ["virtio_pci", "virtio_blk"]
+        if args.share:
+            drivers += ["9pnet_virtio", "9p"]
+        for name in drivers:
             deps = subprocess.check_output(["modprobe", "--set-version", args.modules,
                                             "--show-depends", name], text=True)
             for line in deps.splitlines():
@@ -140,23 +144,37 @@ def main():
         print((work / "device.log").read_text().strip(), flush=True)
         for trial, count in enumerate(args.cpus):
             label = f"{trial}-{count}cpu"
+            pidfile = work / (label + ".pid")
             logfile = work / (label + ".log")
             monitor = work / (label + ".monitor")
             disk = work / (label + ".disk")
             logfile.touch()
             with disk.open("wb") as f:
                 f.truncate(32 * 1024 * 1024)
+            setup = devices = initargs = ""
+            if args.share:
+                share = work / (label + ".share")
+                share.mkdir()
+                data = os.urandom(131071)
+                (share / "in").write_bytes(data)
+                setup = (f"srvfs -R ro{trial} {guest}/{share.name} || exit $status\n"
+                         f"srvfs rw{trial} {guest}/{share.name} || exit $status\n")
+                devices = f"-f ro,/srv/ro{trial} -f rw,/srv/rw{trial} "
+                initargs = " share"
             script = work / "run.rc"
             script.write_text(
-                f"cd /sys/src/cmd/vmx\n"
-                f"./6.out -P {count} -M 256M -d {guest}/{disk.name} "
+                f"cd /sys/src/cmd/vmx\n{setup}"
+                f"./6.out -P {count} -M 256M -d {guest}/{disk.name} {devices}"
                 f"-c ,{guest}/{logfile.name} -m {guest}/initramfs {guest}/linux "
-                f"'console=ttyS0 loglevel=7 rdinit=/init panic=-1{apic} -- {count}' "
+                f"'console=ttyS0 loglevel=7 rdinit=/init panic=-1{apic} -- {count}{initargs}' "
                 f">{guest}/{monitor.name} >[2=1] &\n"
-                f"echo $apid >{guest}/pid\n"
+                f"echo $apid >{guest}/{pidfile.name}\n"
             )
             send(f"rc {guest}/run.rc")
             wait_for(b"term% ")
+            pid = pidfile.read_text().strip()
+            if not pid.isdecimal():
+                raise RuntimeError(f"invalid monitor PID: {pidfile}")
             deadline = time.monotonic() + args.timeout
             clockstart = clockend = None
             passed = f"VMX-SMP-PASS cpus={count} total={count*8*25000}"
@@ -181,11 +199,13 @@ def main():
                 if clockstart is None or clockend is None or not 4 <= clockend-clockstart <= 7:
                     raise RuntimeError(f"guest clock rate differs from host: {logfile}")
                 print(f"Guest sleep(5): {clockend-clockstart:.2f}s on host", flush=True)
+            if args.share:
+                if (share / "out").read_bytes() != data or (share / "in").read_bytes() != data:
+                    raise RuntimeError(f"VirtIO 9P copy differs: {share}")
+                print("PASS: VirtIO 9P read-only export and byte-for-byte copy", flush=True)
             print(passed, flush=True)
-            pid = (work / "pid").read_text().strip()
-            if not pid.isdecimal():
-                raise RuntimeError("invalid monitor PID")
-            send(f"echo kill >/proc/{pid}/notepg")
+            cleanup = f"; rm /srv/ro{trial} /srv/rw{trial}" if args.share else ""
+            send(f"echo kill >/proc/{pid}/notepg{cleanup}")
             wait_for(b"term% ")
     finally:
         if proc.poll() is None:

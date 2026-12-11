@@ -184,6 +184,29 @@ static void modules(void)
 	fclose(f);
 }
 
+static void share(void)
+{
+	char buf[65536];
+	char options[] = "trans=virtio,version=9p2000";
+	ssize_t n;
+
+	mkdir("/ro", 0755);
+	mkdir("/rw", 0755);
+	if(mount("ro", "/ro", "9p", 0, options) || mount("rw", "/rw", "9p", 0, options))
+		fail("mount 9p");
+	if(open("/ro/in", O_WRONLY) != -1 || errno != EROFS)
+		fail("9p read-only export");
+	int in = open("/ro/in", O_RDONLY);
+	int out = open("/rw/out", O_WRONLY | O_CREAT | O_EXCL, 0644);
+	if(in < 0 || out < 0)
+		fail("9p open");
+	while((n = read(in, buf, sizeof(buf))) > 0)
+		if(write(out, buf, n) != n)
+			fail("9p write");
+	if(n < 0 || close(in) || close(out) || umount("/ro") || umount("/rw"))
+		fail("9p read or unmount");
+}
+
 static void online(unsigned long cpu, char value)
 {
 	char path[128];
@@ -237,7 +260,7 @@ int main(int argc, char **argv)
 {
 	char *end;
 	setvbuf(stdout, NULL, _IONBF, 0);
-	if(argc != 2)
+	if(argc != 2 && !(argc == 3 && strcmp(argv[2], "share") == 0))
 		fail("expected CPU count argument");
 	ncpu = strtoul(argv[1], &end, 10);
 	if(*end || ncpu < 1 || ncpu > 64)
@@ -250,6 +273,8 @@ int main(int argc, char **argv)
 		fail("mount");
 	printf("VMX-TEST: expected=%lu online=%ld\n", ncpu, sysconf(_SC_NPROCESSORS_ONLN));
 	modules();
+	if(argc == 3)
+		share();
 	page = mmap(NULL, Block, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if(page == MAP_FAILED)
 		fail("mmap");
