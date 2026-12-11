@@ -3,6 +3,9 @@
 cowfs \- temporary copy-on-write view of a directory
 .SH SYNOPSIS
 .B cowfs
+[
+.B -i
+]
 .I directory
 .SH DESCRIPTION
 .I Cowfs
@@ -20,6 +23,12 @@ Directories renamed in the view retain their original children.
 .PP
 The invoking user owns the files in the view.
 Source files retain their permission bits and are read as that user.
+.PP
+With
+.BR -i ,
+.I cowfs
+serves 9P on standard input and output without mounting the view.
+Only the invoking user may attach.
 .SH EXAMPLE
 Build a private copy of the amd64 shell in a window.
 .EX
@@ -39,6 +48,7 @@ would write outside the mount to
 .SH SEE ALSO
 .IR bind (1),
 .IR rc (1),
+.IR vmx (1),
 .IR gefs (4),
 .IR ramfs (4)
 .SH LIMITATIONS

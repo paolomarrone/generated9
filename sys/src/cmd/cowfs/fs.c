@@ -399,14 +399,19 @@ void
 main(int argc, char **argv)
 {
 	Dir *d;
+	int stdio;
 
+	stdio = 0;
 	ARGBEGIN{
+	case 'i':
+		stdio = 1;
+		break;
 	default:
 		goto Usage;
 	}ARGEND
 	if(argc != 1){
 	Usage:
-		fprint(2, "usage: cowfs directory\n");
+		fprint(2, "usage: cowfs [-i] directory\n");
 		exits("usage");
 	}
 	if((d = dirstat(argv[0])) == nil)
@@ -416,6 +421,11 @@ main(int argc, char **argv)
 	user = getuser();
 	root = newnode("/", estrdup9p(argv[0]), d);
 	free(d);
-	postmountsrv(&fs, nil, argv[0], MREPL|MCREATE);
+	if(stdio){
+		fs.infd = 0;
+		fs.outfd = 1;
+		srv(&fs);
+	}else
+		postmountsrv(&fs, nil, argv[0], MREPL|MCREATE);
 	exits(nil);
 }
