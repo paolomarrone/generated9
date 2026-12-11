@@ -22,6 +22,11 @@
 #include <oldfcall.h>
 #include <u9fs.h>
 
+#ifdef __APPLE__
+#define st_mtim st_mtimespec
+#define st_ctim st_ctimespec
+#endif
+
 /* #ifndef because can be given in makefile */
 #ifndef DEFAULTLOG
 #define DEFAULTLOG "/tmp/u9fs.log"
@@ -636,6 +641,8 @@ Qid
 stat2qid(struct stat *st)
 {
 	uchar *p, *ep, *q;
+	u64int length;
+	u32int vers;
 	Qid qid;
 
 	/*
@@ -663,7 +670,14 @@ stat2qid(struct stat *st)
 			*(dev_t*)q ^= st->st_dev;
 	}
 
-	qid.vers = st->st_mtime ^ (st->st_size << 8);
+	/* Host edits can share a second or preserve mtime altogether. */
+	length = S_ISDIR(st->st_mode) ? 0 : st->st_size;
+	vers = length ^ (length >> 32);
+	vers = vers*31 + st->st_mtime;
+	vers = vers*31 + st->st_mtim.tv_nsec;
+	vers = vers*31 + st->st_ctime;
+	vers = vers*31 + st->st_ctim.tv_nsec;
+	qid.vers = vers;
 	qid.type = modebyte(st);
 	return qid;
 }
@@ -914,8 +928,6 @@ rstat(Fcall *rx, Fcall *tx)
 			seterror(tx, strerror(errno));
 			return;
 		}
-		if(fid->dir)
-			fid->st.st_size = 0;
 	}else if(fidstat(fid, &e) < 0){
 		seterror(tx, e);
 		return;
@@ -1387,8 +1399,6 @@ fidstat(Fid *fid, char **ep)
 			*ep = strerror(errno);
 		return -1;
 	}
-	if(S_ISDIR(fid->st.st_mode))
-		fid->st.st_size = 0;
 	return 0;
 }
 

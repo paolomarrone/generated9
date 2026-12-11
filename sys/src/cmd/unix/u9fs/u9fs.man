@@ -281,6 +281,9 @@ flag enables chatty debugging.
 .IR ip (3),
 .IR nfsserver (8)
 .SH BUGS
+Qid versions are derived from file length, mtime and ctime.
+A caching client may miss changes that leave all three unchanged.
+.LP
 Exclusive-use files are not supported.
 Attempts to set
 .B DMEXCL

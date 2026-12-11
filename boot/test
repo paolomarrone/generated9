@@ -50,8 +50,11 @@ def main():
             wait_for(b"term% ")
             # Create these only after boot: the running guest must see new host files.
             token = uuid.uuid4().hex
-            (scratch / "input").write_text(token)
-            (scratch / "input").chmod(0o644)
+            source = scratch / "input"
+            source.write_text(token)
+            source.chmod(0o644)
+            stamp = int(time.time())
+            os.utime(source, (stamp, stamp))
             (scratch / "executable").write_text(token)
             (scratch / "executable").chmod(0o755)
             (scratch / "hello.c").write_text('''#include <u.h>
@@ -136,7 +139,17 @@ main(void)
             wait_for(("SMOKE:" + token).encode())
             if (scratch / "output").read_text() != token:
                 raise RuntimeError("guest write did not reach the host")
-            print("\nPASS: diskless boot, native mk/6c/6l, file sharing, OEXEC and DMEXCL")
+            # Reopen a cached file after a same-size edit in the same second.
+            wait_for(b"term% ")
+            replacement = uuid.uuid4().hex
+            source.write_text(replacement)
+            os.utime(source, (stamp, stamp + 0.5))
+            proc.stdin.write(b"cat input >output\n")
+            proc.stdin.flush()
+            wait_for(b"term% ")
+            if (scratch / "output").read_text() != replacement:
+                raise RuntimeError("guest missed a same-second host edit on reopen")
+            print("\nPASS: diskless boot, native mk/6c/6l, file sharing, cache, OEXEC and DMEXCL")
         finally:
             if proc.poll() is None:
                 try:
