@@ -9,6 +9,7 @@ dev
 	pipe
 	proc
 	mnt
+	vio9p		pci virtio10pc
 	srv
 	shr
 	dup

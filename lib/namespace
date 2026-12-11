@@ -7,6 +7,7 @@ bind -c #s$srvspec /srv
 bind -q #σ /shr
 bind -a #¤ /dev
 bind -qa #¶ /dev
+bind -qa #9 /dev
 
 # root
 mount -C /srv/boot /root $rootspec

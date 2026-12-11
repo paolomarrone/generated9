@@ -1,0 +1,47 @@
+.TH VIRTIO9P 3
+.SH NAME
+virtio9p \- VirtIO transport for 9P
+.SH SYNOPSIS
+.nf
+.B bind -a '#9' /dev
+
+.BI /dev/virtio9p/ tag
+.fi
+.SH DESCRIPTION
+Each VirtIO 9P device supplies a full-duplex connection named
+by its mount tag.
+Only the host owner may open the file, for reading and writing.
+The open is exclusive.
+Each write carries one 9P message.
+The last close resets the device.
+.PP
+The
+.B pc
+and
+.B pc64
+kernels support modern VirtIO PCI devices with a mount tag
+and at least 128 queue descriptors.
+Tags must be distinct file names of at most 255 bytes.
+The server must speak 9P2000.
+.SH EXAMPLE
+Mount the tree supplied by
+.B vmx -f src,/srv/vmxsrc
+in the guest.
+.EX
+mount /dev/virtio9p/src /n/src
+.EE
+.PP
+Clunks may still be pending after an unmount.
+To mount the same connection repeatedly, keep it in
+.BR /srv .
+.EX
+echo 0 <>/dev/virtio9p/src >/srv/src
+mount /srv/src /n/src
+.EE
+.SH SOURCE
+.B /sys/src/9/pc/devvio9p.c
+.SH SEE ALSO
+.IR bind (1),
+.IR vmx (1),
+.IR mnt (3),
+.IR boot (8)
