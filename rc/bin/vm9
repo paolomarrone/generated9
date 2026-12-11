@@ -1,0 +1,16 @@
+#!/bin/rc
+fn run {
+	cowfs -i /root <[0=1] |[3=1] vmx -M 512M -f root,/fd/3 -c /fd/0,/fd/1 $* \
+		'user='^$user 'sysname=vm9 nobootprompt=virtio!root' \
+		'console=0 baud=115200 vgasize=text nousbrc=1'
+}
+
+if(~ $#* 0)
+	*=/sys/src/9/pc64/9pc64
+# The console may have been remounted since fd 0 was opened.
+if(grep -s ' /dev/cons$' /fd/0ctl){
+	echo rawon >[1=4] || exit $status
+	run $*
+} >[4]/dev/consctl
+if not
+	run $*

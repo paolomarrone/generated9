@@ -19,6 +19,8 @@ Meanwhile, this is where we differ now:
 - [Multicore vmx](sys/src/cmd/vmx/README), with xAPIC/x2APIC, improved TSC and
   scheduling, VirGL graphics, VirtIO audio and 9P file sharing. Tested with
   [Void Linux, Xfce and Firefox](boot/VOID.md) running inside generated9.
+- [vm9](sys/man/1/vmx) boots a disposable generated9 guest from a writable
+  view of the host tree over [VirtIO 9P](sys/man/3/virtio9p).
 - [Native accelerated 3D](boot/GPU.md): a VirtIO GPU driver with a file
   interface, `libgpu` for VirGL, and TinyGL for a classic OpenGL subset.
   Currently targets QEMU; includes the Utah teapot and `glgears` demos.

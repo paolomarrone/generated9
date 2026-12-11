@@ -60,6 +60,15 @@ Linux matches 9P2000 errors literally. The transport strips the path added
 by namec and uses the standard read-only error for srvfs -R. See vmx(1)
 for a mount example.
 
+After building the kernel and monitor, install cowfs and start vm9.
+
+	cd /sys/src/cmd/cowfs
+	mk install
+	vm9
+
+The guest boots from a private view of /root over VirtIO 9P. Try mk install
+in the guest, then run reboot to discard the changes.
+
 Graphics
 
 -g exposes a modern VirtIO GPU with VirGL capability set 1. Guest rendering
@@ -106,6 +115,10 @@ Device tests require VMX on the generated9 host:
 
 	mk test/6.device
 	test/6.device
+
+test/guest.rc boots a two-CPU guest with vm9, checks remount and exclusive
+open, then builds and runs the process test from a second share. It checks
+that the binary is absent on the host. It expects the diskless glenda profile.
 
 Inside an amd64 generated9 guest, run the process test with its expected
 CPU count:

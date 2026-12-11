@@ -1,0 +1,29 @@
+#!/bin/rc
+rfork n
+name=vm9.$pid
+bin=/amd64/bin/$name
+if(test -e $bin)
+	exit 'test binary exists'
+bind '#|' /n/uart || exit $status
+srvfs -R $name /sys/src/cmd/vmx/test || exit $status
+vm9 -P 2 -f src,/srv/$name /sys/src/9/pc64/9pc64 <>/n/uart/data >[1=0] &
+vm=$apid
+fn sigexit {
+	s=$status
+	rm /srv/$name
+	if(test -d /proc/$vm){
+		echo kill >/proc/$vm/notepg
+		wait $vm
+	}
+	exit $s
+}
+{
+	dial/expect -t 45 'term% ' || exit $status
+	echo 'd=/dev/virtio9p/src; {mount /fd/3 /n/src && unmount /n/src && mount /fd/3 /n/src} <>[3]$d'
+	dial/expect -t 10 'term% ' 'mount:' || exit $status
+	echo 'b='$bin'; ! mount $d /n/dup >[2]/dev/null && cd /tmp && 6c /n/src/plan9.c && 6l -o $b plan9.6 && $b 2'
+	dial/expect -t 30 'VMX-PLAN9-PASS cpus=2' 'term% ' || exit $status
+	if(test -e $bin)
+		exit 'write escaped cowfs'
+	exit ''
+} <>/n/uart/data1 >[1=0]
