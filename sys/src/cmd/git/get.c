@@ -8,6 +8,7 @@ char *upstream = "origin";
 Hash heads[64];
 int nheads;
 int listonly;
+int firstclone;
 
 /*
  * Checks the rules for a refname at
@@ -49,7 +50,7 @@ resolveremote(Hash *h, char *ref)
 	s = strip(buf);
 	if((f = open(s, OREAD)) == -1)
 		return -1;
-	if(readn(f, buf, sizeof(buf)) >= 40)
+	if(readn(f, buf, sizeof(buf)) >= 2*hashsz)
 		r = hparse(h, buf);
 	close(f);
 
@@ -95,18 +96,18 @@ checkhash(int fd, vlong sz, Hash *hcomp)
 
 	st = nil;
 	n = 0;
-	while(n != sz - 20){
+	while(n != sz - hashsz){
 		nr = sizeof(buf);
-		if(sz - n - 20 < sizeof(buf))
-			nr = sz - n - 20;
+		if(sz - n - hashsz < sizeof(buf))
+			nr = sz - n - hashsz;
 		r = readn(fd, buf, nr);
 		if(r != nr)
 			return -1;
-		st = sha1((uchar*)buf, nr, nil, st);
+		st = hashfn((uchar*)buf, nr, nil, st);
 		n += r;
 	}
-	sha1(nil, 0, hcomp->h, st);
-	if(readn(fd, hexpect.h, sizeof(hexpect.h)) != sizeof(hexpect.h))
+	hashfn(nil, 0, hcomp->h, st);
+	if(readn(fd, hexpect.h, hashsz) != hashsz)
 		sysfatal("truncated packfile");
 	if(!hasheq(hcomp, &hexpect)){
 		werrstr("bad hash: %H != %H", *hcomp, hexpect);
@@ -202,6 +203,8 @@ fmtcaps(Conn *c, char *caps, int ncaps)
 		p = seprint(p, e, " side-band-64k");
 	else if(c->sideband)
 		p = seprint(p, e, " side-band");
+	if(strcmp(c->hashfmt, "sha256") == 0)
+		p = seprint(p, e, " object-format=sha256");
 	assert(p != e);
 }
 
@@ -236,7 +239,7 @@ fetchpack(Conn *c)
 {
 	char spinner[] = {'|', '/', '-', '\\'};
 	char buf[Pktmax], caps[512], *sp[3], *ep;
-	char *packtmp, *idxtmp, **ref, *rp;
+	char *packtmp, *idxtmp, **ref, *rp, *f;
 	Hash h, *have, *want;
 	int nref, refsz, first, nsent;
 	int i, j, l, n, spin, req, pfd;
@@ -263,6 +266,24 @@ fetchpack(Conn *c)
 			parsecaps(buf + strlen(buf) + 1, c);
 			if(c->symfrom[0] != 0)
 				print("symref %s %s\n", c->symfrom, c->symto);
+			f = c->hashfmt;
+			if(f[0] == 0)
+				f = "sha1";
+			if(firstclone){
+				if(strcmp(f, "sha1") == 0){
+					hashfmt = "sha1";
+					hashsz = SHA1dlen;
+					hashfn = sha1;
+				}else if(strcmp(f, "sha256") == 0){
+					hashfmt = "sha256";
+					hashsz = SHA2_256dlen;
+					hashfn = sha2_256;
+				}else{
+					sysfatal("unknown hash");
+				}
+				print("hashfmt %s\n", hashfmt);
+			}else if(strcmp(f, hashfmt) != 0)
+				sysfatal("mismatched hash format: remote %s, local %s", f, hashfmt);
 		}
 		first = 0;
 
@@ -474,7 +495,7 @@ showrefs:
 void
 usage(void)
 {
-	fprint(2, "usage: %s [-dl] [-b br] [-u upstream] remote\n", argv0);
+	fprint(2, "usage: %s [-dlc] [-b br] [-u upstream] remote\n", argv0);
 	fprint(2, "\t-b br:	only fetch matching branch 'br'\n");
 	fprint(2, "remote:	fetch from this repository\n");
 	exits("usage");
@@ -486,11 +507,13 @@ main(int argc, char **argv)
 	char *s;
 	Conn c;
 
+	gitinit(nil, 0, nil);
 	ARGBEGIN{
 	case 'b':	fetchbranch=EARGF(usage());	break;
 	case 'u':	upstream=EARGF(usage());	break;
 	case 'd':	chattygit++;			break;
 	case 'l':	listonly++;			break;
+	case 'c':	firstclone++;			break;
 	case 'h':
 		s = EARGF(usage());
 		if(nheads < nelem(heads))
@@ -502,7 +525,6 @@ main(int argc, char **argv)
 		break;
 	}ARGEND;
 
-	gitinit(nil, 0, nil);
 	if(argc != 1)
 		usage();
 

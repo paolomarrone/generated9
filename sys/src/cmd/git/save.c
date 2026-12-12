@@ -100,14 +100,14 @@ void
 writeobj(Hash *h, char *hdr, int nhdr, char *dat, int ndat)
 {
 	Objbuf b = {.off=0, .hdr=hdr, .nhdr=nhdr, .dat=dat, .ndat=ndat};
-	char s[64], o[256];
-	SHA1state *st;
+	char s[128], o[256];
+	DigestState *st;
 	Biobuf *f;
 	int fd;
 
-	st = sha1((uchar*)hdr, nhdr, nil, nil);
-	st = sha1((uchar*)dat, ndat, nil, st);
-	sha1(nil, 0, h->h, st);
+	st = hashfn((uchar*)hdr, nhdr, nil, nil);
+	st = hashfn((uchar*)dat, ndat, nil, st);
+	hashfn(nil, 0, h->h, st);
 
 	snprint(s, sizeof(s), "%H", *h);
 	fd = create(".git/objects", OREAD, DMDIR|0755);
@@ -132,9 +132,9 @@ writetree(Dirent *ent, int nent, Hash *h)
 	int nhdr, n;
 	Dirent *d, *p;
 
-	t = emalloc((16+256+20) * nent);
+	t = emalloc((16+256+hashsz) * nent);
 	txt = t;
-	etxt = t + (16+256+20) * nent;
+	etxt = t + (16+256+hashsz) * nent;
 
 	/* sqeeze out deleted entries */
 	n = 0;
@@ -149,8 +149,8 @@ writetree(Dirent *ent, int nent, Hash *h)
 		if(strlen(d->name) >= 255)
 			sysfatal("overly long filename: %s", d->name);
 		t = seprint(t, etxt, "%o %s", gitmode(d), d->name) + 1;
-		memcpy(t, d->h.h, sizeof(d->h.h));
-		t += sizeof(d->h.h);
+		memcpy(t, d->h.h, hashsz);
+		t += hashsz;
 	}
 	nhdr = snprint(hdr, sizeof(hdr), "%T %lld", GTree, (vlong)(t - txt)) + 1;
 	writeobj(h, hdr, nhdr, txt, t - txt);

@@ -321,7 +321,7 @@ objgen(int i, Dir *d, void *p)
 	Gitaux *aux;
 	Object *o;
 	Crumb *c;
-	char name[64];
+	char name[128];
 	Objlist *ols;
 	Hash h;
 
@@ -385,8 +385,8 @@ readcommitparent(Req *r, Object *o)
 	char *buf, *p, *e;
 	int i, n;
 
-	/* 40 bytes per hash, 1 per nl, 1 for terminator */
-	n = o->commit->nparent * (40 + 1) + 1;
+	/* 2*hashsz bytes per hash, 1 per nl, 1 for terminator */
+	n = o->commit->nparent * (2*hashsz + 1) + 1;
 	buf = emalloc(n);
 	p = buf;
 	e = buf + n;

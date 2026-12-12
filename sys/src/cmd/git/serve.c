@@ -55,7 +55,7 @@ showrefs(Conn *c)
 
 	if((s = gethead(&head,  buf, sizeof(buf))) == nil)
 		memset(&head, 0, sizeof(Hash));
-	if(fmtpkt(c, "%H HEAD%csymref=HEAD:%s no-thin\n", head, 0, s) == -1)
+	if(fmtpkt(c, "%H HEAD%csymref=HEAD:%s no-thin object-format=%s\n", head, 0, s, hashfmt) == -1)
 		goto error;
 	if((nrefs = listrefs(&refs, &names)) == -1)
 		fail(c, "listrefs: %r");
@@ -272,7 +272,7 @@ checkhash(int fd, vlong sz, Hash *hcomp)
 	vlong n, r;
 	int nr;
 	
-	if(sz < 28){
+	if(sz < 12+hashsz){
 		werrstr("undersize packfile");
 		return -1;
 	}
@@ -281,20 +281,20 @@ checkhash(int fd, vlong sz, Hash *hcomp)
 	n = 0;
 	if(seek(fd, 0, 0) == -1)
 		sysfatal("packfile seek: %r");
-	while(n != sz - 20){
+	while(n != sz - hashsz){
 		nr = sizeof(buf);
-		if(sz - n - 20 < sizeof(buf))
-			nr = sz - n - 20;
+		if(sz - n - hashsz < sizeof(buf))
+			nr = sz - n - hashsz;
 		r = readn(fd, buf, nr);
 		if(r != nr){
 			werrstr("short read");
 			return -1;
 		}
-		st = sha1((uchar*)buf, nr, nil, st);
+		st = hashfn((uchar*)buf, nr, nil, st);
 		n += r;
 	}
-	sha1(nil, 0, hcomp->h, st);
-	if(readn(fd, hexpect.h, sizeof(hexpect.h)) != sizeof(hexpect.h))
+	hashfn(nil, 0, hcomp->h, st);
+	if(readn(fd, hexpect.h, hashsz) != hashsz)
 		sysfatal("truncated packfile");
 	if(!hasheq(hcomp, &hexpect)){
 		werrstr("bad hash: %H != %H", *hcomp, hexpect);

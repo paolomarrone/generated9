@@ -2,7 +2,7 @@
 rfork ne
 . /sys/lib/git/common.rc
 
-flagfmt='u:upstream upstream,b:branch branch'; args='name'
+flagfmt='u:upstream upstream,b:branch branch,h:hash hash'; args='name'
 eval `''{aux/getflags $*} || exec aux/usage
 
 dir=$1
@@ -12,6 +12,8 @@ if(~ $#branch 0)
 	branch=front
 if(test -e $dir/.git)
 	die $dir/.git already exists
+if(! ~ $hash '' sha1 sha256)
+	die unknown hash format
 name=`{basename `{cleanname -d `{pwd} $dir}}
 
 mkdir -p $dir
@@ -35,6 +37,10 @@ if(~ $#upstream 0){
 >.git/config {
 	echo '[core]'
 	echo '	repositoryformatversion = p9.0'
+	if(! ~ $#hash 0){
+		echo '[extensions]'
+		echo '	objectformat = '$hash
+	}
 	if(! ~ $#upstream 0){
 		echo '[remote "origin"]'
 		echo '	url = '$upstream

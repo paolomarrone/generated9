@@ -500,7 +500,7 @@ readrdelta(Biobuf *f, Object *o, int nd, int flag)
 	int n;
 
 	d = nil;
-	if(Bread(f, h.h, sizeof(h.h)) != sizeof(h.h))
+	if(Bread(f, h.h, hashsz) != hashsz)
 		goto error;
 	if(hasheq(&o->hash, &h))
 		goto error;
@@ -738,7 +738,7 @@ searchindex(char *idx, int nidx, Hash h, int npfx, Hash *hret)
 	o = 8 + 256*4;
 	while(lo < hi){
 		hidx = (hi + lo)/2;
-		s = idx + o + hidx*sizeof(h.h);
+		s = idx + o + hidx*hashsz;
 		r = hashcmp(h.h, s, npfx);
 		if(r < 0)
 			hi = hidx;
@@ -750,7 +750,7 @@ searchindex(char *idx, int nidx, Hash h, int npfx, Hash *hret)
 	if(r != 0)
 		goto notfound;
 	if(hret != nil)
-		memcpy(hret, s, sizeof(Hash));
+		memcpy(hret->h, s, hashsz);
 
 	/*
 	 * We found the entry. If it's 32 bits, then we
@@ -760,7 +760,7 @@ searchindex(char *idx, int nidx, Hash h, int npfx, Hash *hret)
 	 */
 	oo = 8;			/* Header */
 	oo += 256*4;		/* Fanout table */
-	oo += Hashsz*nent;	/* Hashes */
+	oo += hashsz*nent;	/* Hashes */
 	oo += 4*nent;		/* Checksums */
 	oo += 4*hidx;		/* Offset offset */
 	if(oo < 0 || oo + 4 > nidx)
@@ -775,7 +775,7 @@ searchindex(char *idx, int nidx, Hash h, int npfx, Hash *hret)
 		o &= 0x7fffffffULL;
 		oo = 8;				/* Header */
 		oo += 256*4;			/* Fanout table */
-		oo += Hashsz*nent;		/* Hashes */
+		oo += hashsz*nent;		/* Hashes */
 		oo += 4*nent;			/* Checksums */
 		oo += 4*nent;			/* 32-bit Offsets */
 		oo += 8*o;			/* 64-bit Offset offset */
@@ -789,7 +789,7 @@ err:
 	werrstr("out of bounds read");
 	return -1;
 notfound:
-	werrstr("not present");
+	werrstr("not present: %H", h);
 	return -1;		
 }
 
@@ -998,10 +998,10 @@ parsetree(Object *o)
 			sysfatal("invalid entry: %r");
 		t->name = p;
 		p = memchr(p, 0, ep - p);
-		if(p == nil || *p++ != 0 ||  ep - p < sizeof(t->h.h))
+		if(p == nil || *p++ != 0 ||  ep - p < hashsz)
 			sysfatal("malformed tree %H, remaining %d (%s)", o->hash, (int)(ep - p), p);
-		memcpy(t->h.h, p, sizeof(t->h.h));
-		p += sizeof(t->h.h);
+		memcpy(t->h.h, p, hashsz);
+		p += hashsz;
 	}
 	o->tree->ent = ent;
 	o->tree->nent = nent;
@@ -1029,7 +1029,7 @@ parseobject(Object *o)
 static Object*
 readidxobject(Biobuf *idx, Hash h, int flag)
 {
-	char path[Pathmax], hbuf[41];
+	char path[Pathmax], hbuf[128];
 	Object *obj, *new;
 	int i, r, retried;
 	Biobuf *f;
@@ -1076,7 +1076,7 @@ readidxobject(Biobuf *idx, Hash h, int flag)
 	retried = 0;
 retry:
 	for(i = 0; i < npackf; i++){
-		o = searchindex(packf[i].idx, packf[i].nidx, h, SHA1dlen*8, nil);
+		o = searchindex(packf[i].idx, packf[i].nidx, h, hashsz*8, nil);
 		if(o != -1){
 			if((f = openpack(&packf[i])) == nil)
 				goto error;
@@ -1196,13 +1196,13 @@ objcmp(void *pa, void *pb)
 
 	a = *(Object**)pa;
 	b = *(Object**)pb;
-	return memcmp(a->hash.h, b->hash.h, sizeof(a->hash.h));
+	return memcmp(a->hash.h, b->hash.h, hashsz);
 }
 
 static int
 hwrite(Biobuf *b, void *buf, int len, DigestState **st)
 {
-	*st = sha1(buf, len, nil, *st);
+	*st = hashfn(buf, len, nil, *st);
 	return Bwrite(b, buf, len);
 }
 
@@ -1279,7 +1279,7 @@ indexpack(char *pack, char *idx, Hash ph)
 			Bseek(f, o->off, 0);
 			if(readpacked(f, o, Cidx) == -1)
 				continue;
-			sha1((uchar*)o->all, o->size + strlen(o->all) + 1, o->hash.h, nil);
+			hashfn((uchar*)o->all, o->size + strlen(o->all) + 1, o->hash.h, nil);
 			valid[i] = 1;
 			cache(o);
 			npct++;
@@ -1312,7 +1312,7 @@ indexpack(char *pack, char *idx, Hash ph)
 	}
 	for(i = 0; i < nobj; i++){
 		o = obj[i];
-		if(hwrite(f, o->hash.h, sizeof(o->hash.h), &st) == -1)
+		if(hwrite(f, o->hash.h, hashsz, &st) == -1)
 			goto error;
 	}
 
@@ -1340,10 +1340,10 @@ indexpack(char *pack, char *idx, Hash ph)
 				goto error;
 		}
 	}
-	if(hwrite(f, ph.h, sizeof(ph.h), &st) == -1)
+	if(hwrite(f, ph.h, hashsz, &st) == -1)
 		goto error;
-	sha1(nil, 0, h.h, st);
-	Bwrite(f, h.h, sizeof(h.h));
+	hashfn(nil, 0, h.h, st);
+	Bwrite(f, h.h, hashsz);
 
 	free(obj);
 	free(valid);
@@ -1373,7 +1373,7 @@ deltaordercmp(void *pa, void *pb)
 	cmp = a->mtime - b->mtime;
 	if(cmp != 0)
 		return (cmp < 0) ? -1 : 1;
-	return memcmp(a->obj->hash.h, b->obj->hash.h, sizeof(a->obj->hash.h));
+	return memcmp(a->obj->hash.h, b->obj->hash.h, hashsz);
 }
 
 static int
@@ -1802,7 +1802,7 @@ genpack(int fd, Meta **meta, int nmeta, Hash *h, int odelta)
 				po = m->prev->obj;
 				if(hwrite(bfd, buf, nh, &st) == -1)
 					goto error;
-				if(hwrite(bfd, po->hash.h, sizeof(po->hash.h), &st) == -1)
+				if(hwrite(bfd, po->hash.h, hashsz, &st) == -1)
 					goto error;
 			}
 			res = hcompress(bfd, p, nd, &st);
@@ -1814,8 +1814,8 @@ genpack(int fd, Meta **meta, int nmeta, Hash *h, int odelta)
 	}
 	if(interactive)
 		fprint(2, "\b\b\b\b100%%\n");
-	sha1(nil, 0, h->h, st);
-	if(Bwrite(bfd, h->h, sizeof(h->h)) == -1)
+	hashfn(nil, 0, h->h, st);
+	if(Bwrite(bfd, h->h, hashsz) == -1)
 		goto error;
 	ret = 0;
 error:
