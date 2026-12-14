@@ -903,8 +903,18 @@ clunkfid(Conn *c, Fid *fid, Amsg **ao)
 		f->scan = nil;
 	}
 
+	/*
+	 * ao is nil when called from walk1, because
+	 * a failed walk doesn't have side effects,
+	 * it just needs to dispose of the fid.
+	 *
+	 * because a walk can't move an opened fid,
+	 * and rclose is an open flag, we know that
+	 * rclose will be nil in this case.
+	 */
 	wlock(f->dent);
 	if(f->rclose != nil && !f->dent->gone){
+		assert(ao != nil);
 		aincl(&f->dent->ref, 1);
 		aincl(&f->mnt->ref, 1);
 		(*ao) = f->rclose;
@@ -1381,7 +1391,6 @@ fswalk(Fmsg *m)
 	Dent *dent, *dir;
 	Fid *o, *f;
 	Mount *mnt, *wmnt;
-	Amsg *ao;
 	Tree *t;
 	Fcall r;
 	Xdir d;
@@ -1467,11 +1476,9 @@ fswalk(Fmsg *m)
 	}
 	if(i > 0 && i == m->nwname){
 		wlock(f);
-		ao = nil;
 		if(waserror()){
 			if(o != f)
-				clunkfid(m->conn, f, &ao);
-			assert(ao == nil);
+				clunkfid(m->conn, f, nil);
 			wunlock(f);
 			nexterror();
 		}
@@ -1563,7 +1570,6 @@ fswstat(Fmsg *m, Amsg **ao)
 	Key k;
 	User *u;
 
-	*ao = nil;
 	rename = 0;
 	if((f = getfid(m->conn, m->fid)) == nil)
 		error(Enofid);
@@ -1970,6 +1976,7 @@ fsremove(Fmsg *m, Amsg **ao)
 		error(Enofid);
 	t = agetp(&f->mnt->root);
 	nm = 0;
+
 	wlock(f);
 	clunkfid(m->conn, f, ao);
 	if(agetl(&fs->rdonly))
@@ -2566,6 +2573,7 @@ putconn(Conn *c)
 			aincl(&f->ref, 1);
 			unlock(&c->fidtablk[i]);
 			
+			a = nil;
 			wlock(f);
 			clunkfid(c, f, &a);
 			wunlock(f);
@@ -2724,9 +2732,9 @@ runmutate(int, void *)
 			switch(m->type){
 			case Tcreate:	fscreate(m);		break;
 			case Twrite:	fswrite(m);		break;
-			case Twstat:	fswstat(m, &a);	break;
+			case Twstat:	fswstat(m, &a);		break;
 			case Tremove:	fsremove(m, &a);	break;
-			case Topen:	fsopen(m, &a);	break;
+			case Topen:	fsopen(m, &a);		break;
 			default:	abort();		break;
 			}
 			poperror();
