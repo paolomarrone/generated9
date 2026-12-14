@@ -3105,6 +3105,7 @@ runsweep(int, void*)
 		if(waserror()){
 			if(am->m != nil)
 				rerror(am->m, errmsg());
+			freeamsg(am);
 			continue;
 		}
 		assert(am->m == nil);
