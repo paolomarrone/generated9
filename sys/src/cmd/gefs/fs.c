@@ -3116,19 +3116,17 @@ runsweep(int, void*)
 	while(1){
 		if((am = chrecv(fs->swchan)) == nil)
 			break;
+		assert(am->m == nil);
 		if(waserror()){
-			if(am->m != nil)
-				rerror(am->m, errmsg());
+			fprint(2, "sweep error: %s\n", errmsg());
 			freeamsg(am);
 			continue;
 		}
-		assert(am->m == nil);
+		if(agetl(&fs->rdonly))
+			error(Erdonly);
 		switch(am->op){
 		case AOrclose:
-			if(agetl(&fs->rdonly)){
-				fprint(2, "rclose on read only fs");
-				goto Next;
-			}
+			tracem("rclose");
 			nm = 0;
 			mb[nm].op = Odelete;
 			mb[nm].k = am->dent->k;
@@ -3146,25 +3144,16 @@ runsweep(int, void*)
 			qlock(&fs->mutlk);
 			if(waserror()){
 				qunlock(&fs->mutlk);
-				fprint(2, "%s", errmsg());
-				goto Next;
+				nexterror();
 			}
 			upsert(am->mnt, mb, nm);
 			qunlock(&fs->mutlk);
 			poperror();
 			/* fallthrough */
 		case AOclear:
-			if(agetl(&fs->rdonly)){
-				fprint(2, "clear on read only fs\n");
-				goto Next;
-			}
 			tracem("bgclear");
-			if(waserror()){
-				fprint(2, "clear file %llx: %s\n", am->qpath, errmsg());
-				break;
-			}
-			fs->snap.dirty = 1;
 			nm = 0;
+			fs->snap.dirty = 1;
 			for(off = am->off; off < am->end; off += Blksz){
 				mb[nm].op = Oclearb;
 				mb[nm].k = buf + Offksz * nm;
@@ -3179,8 +3168,11 @@ Again:
 					qlock(&fs->mutlk);
 					if(waserror()){
 						qunlock(&fs->mutlk);
-						if(strcmp(errmsg(), Efull) != 0)
+						if(strcmp(errmsg(), Efull) != 0){
+							/* not sure what to do here */
+							aincl(&fs->rdonly, 1);
 							nexterror();
+						}
 						fprint(2, "waiting for sweep...\n");
 						sleep(5000);
 						goto Again;
@@ -3198,12 +3190,10 @@ Again:
 				rwakeup(&am->dent->truncrz);
 				qunlock(&fs->mutlk);
 			}
-			poperror();
 			break;
 		default:
 			abort();
 		}
-Next:
 		poperror();
 		assert(estacksz() == 0);
 		freeamsg(am);
