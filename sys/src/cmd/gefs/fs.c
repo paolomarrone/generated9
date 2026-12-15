@@ -853,41 +853,58 @@ putfid(Fid *f)
 }
 
 static Fid*
-dupfid(Conn *c, u32int new, Fid *f)
+newfid(Fid *f, u32int new)
 {
-	Fid *n, *o;
-	u32int h;
+	Fid *n;
 
-	h = ihash(new) % Nfidtab;
-	if((n = malloc(sizeof(Fid))) == nil)
-		return nil;
-
-	*n = *f;
+	n = emalloc(sizeof(Fid), 1);
+	memcpy(n, f, sizeof(Fid));
 	memset(&n->RWLock, 0, sizeof(RWLock));
+	aswapl(&n->ref, 1);
 	n->fid = new;
-	aswapl(&n->ref, 2); /* one for dup, one for clunk */
 	n->mode = -1;
 	n->next = nil;
+	if(n->mnt != nil)
+		aincl(&n->mnt->ref, 1);
+	aincl(&n->dent->ref, 1);
+	aincl(&n->dir->ref, 1);
+	return n;
+}
 
+static int
+addfid(Conn *c, Fid *n)
+{
+	Fid *o;
+	u32int h;
+
+
+	h = ihash(n->fid) % Nfidtab;
 	lock(&c->fidtablk[h]);
 	for(o = c->fidtab[h]; o != nil; o = o->next)
-		if(o->fid == new)
+		if(o->fid == n->fid)
 			break;
 	if(o == nil){
 		n->next = c->fidtab[h];
 		c->fidtab[h] = n;
 	}
 	unlock(&c->fidtablk[h]);
-
 	if(o != nil){
-		fprint(2, "fid in use: %d == %d\n", o->fid, new);
-		free(n);
-		return nil;
+		putfid(n);
+		return 0;
 	}
-	if(n->mnt != nil)
-		aincl(&n->mnt->ref, 1);
-	aincl(&n->dent->ref, 1);
-	aincl(&n->dir->ref, 1);
+	aincl(&n->ref, 1);
+	return 1;
+
+}
+
+static Fid*
+dupfid(Conn *c, u32int new, Fid *f)
+{
+	Fid *n;
+
+	n = newfid(f, new);
+	if(!addfid(c, n))
+		return nil;
 	setmalloctag(n, getcallerpc(&c));
 	return n;
 }
@@ -1474,8 +1491,7 @@ fswalk(Fmsg *m)
 	if(i == 0 && m->nwname != 0)
 		error(Esrch);
 	if(m->fid != m->newfid && i == m->nwname){
-		if((f = dupfid(m->conn, m->newfid, o)) == nil)
-			error(Efid);
+		f = newfid(o, m->newfid);
 		runlock(o);
 		putfid(o);
 	} else {
@@ -1530,6 +1546,13 @@ fswalk(Fmsg *m)
 		wunlock(f);
 		poperror();
 	}
+	/*
+	 * delay making the new fid visible until
+	 * we know everything is in order.
+	 */
+	if(m->fid != m->newfid && i == m->nwname)
+		if(!addfid(m->conn, f))
+			error(Efid);
 	clunkmount(wmnt);
 	putfid(f);
 	poperror();
