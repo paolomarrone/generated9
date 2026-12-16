@@ -654,12 +654,28 @@ int2flag(int flag, char *s)
 }
 
 static int
+mindexcmp(void *a, void *b)
+{
+	uvlong ia, ib;
+
+	ia = ((Mindex*)a)->mount->id;
+	ib = ((Mindex*)b)->mount->id;
+	if(ia < ib)
+		return -1;
+	if(ia > ib)
+		return 1;
+	return 0;
+}
+
+static int
 readns1(Chan *c, Proc *p, char *buf, int nbuf)
 {
 	Pgrp *pg;
+	Mindex *d;
+	Mhead *h;
 	Mount *f;
 	char flag[10], *srv;
-	int i;
+	int i, j, n;
 
 	pg = p->pgrp;
 	if(pg == nil || p->dot == nil || p->pid != PID(c->qid))
@@ -669,18 +685,35 @@ readns1(Chan *c, Proc *p, char *buf, int nbuf)
 		return 0;
 
 	rlock(&pg->ns);
-
-	i = 0;
-	for(f = pg->mntorder; f != nil; f = f->order) {
-		if(i++ >= c->nrock)
-			break;
+	if((d = pg->index) != nil)
+		n = pg->nindex;
+	else {
+		n = 0;
+		for(i = 0; i < MNTHASH; i++) {
+			for(h = pg->mnthash[i]; h != nil; h = h->hash)
+				n += h->nmount;
+		}
+		d = malloc(n*sizeof(Mindex));
+		if(d == nil){
+			runlock(&pg->ns);
+			error(Enomem);
+		}
+		n = 0;
+		for(i = 0; i < MNTHASH; i++) {
+			for(h = pg->mnthash[i]; h != nil; h = h->hash){
+				for(j=0; j<h->nmount; j++){
+					d[n].head = h;
+					d[n].mount = h->mount[j];
+					n++;
+				}
+			}
+		}
+		qsort(d, n, sizeof(Mindex), mindexcmp);
 	}
-
-	if(f == nil) {
-		c->nrock = -1;
-		i = snprint(buf, nbuf, "cd %q\n", p->dot->path->s);
-	} else {
-		c->nrock = i;
+	i = c->nrock++;
+	if(i < n){
+		h = d[i].head;
+		f = d[i].mount;
 		int2flag(f->mflag, flag);
 		if(strcmp(f->to->path->s, "#M") == 0){
 			srv = f->to->mchan->srvname;
@@ -688,13 +721,32 @@ readns1(Chan *c, Proc *p, char *buf, int nbuf)
 				srv = f->to->mchan->path->s;
 			i = snprint(buf, nbuf, *f->spec?
 				"mount %s %q %q %q\n": "mount %s %q %q\n", flag,
-				srv, f->umh->from->path->s, f->spec);
+				srv, h->from->path->s, f->spec);
 		}else{
 			i = snprint(buf, nbuf, "bind %s %q %q\n", flag,
-				f->to->path->s, f->umh->from->path->s);
+				f->to->path->s, h->from->path->s);
 		}
+	} else {
+		/* last line */
+		c->nrock = -1;
+		i = snprint(buf, nbuf, "cd %q\n", p->dot->path->s);
+	}
+
+	if(pg->index == d){
+		runlock(&pg->ns);
+		return i;
 	}
 	runlock(&pg->ns);
+
+	wlock(&pg->ns);
+	if(pg->index != nil){
+		wunlock(&pg->ns);
+		free(d);
+		return i;
+	}
+	pg->index = d;
+	pg->nindex = n;
+	wunlock(&pg->ns);
 
 	return i;
 }

@@ -22,6 +22,7 @@ typedef struct Mntrah	Mntrah;
 typedef struct Mntrpc	Mntrpc;
 typedef struct Mnt	Mnt;
 typedef struct Mhead	Mhead;
+typedef struct Mindex	Mindex;
 typedef struct Note	Note;
 typedef struct Page	Page;
 typedef struct Path	Path;
@@ -271,13 +272,10 @@ struct Walkqid
 
 struct Mount
 {
-	Mount*	order;			/* Pgrp.mntorder chain */
-	Mount*	norder;			/* forward pointer for pgrpcpy() */
-	Mount*	next;			/* Mhead.mount chain */
-	Mhead*	umh;			/* the union we belong to */ 
+	uvlong	id;			/* index order in pgrp */
 	Chan*	to;			/* channel replacing channel */
 	int	mflag;
-	char	spec[];
+	char	spec[1];		/* space for \0 in sizeof(Mount) */
 };
 
 struct Mhead
@@ -285,8 +283,17 @@ struct Mhead
 	Ref;
 	RWLock	lock;
 	Chan*	from;			/* channel mounted upon */
-	Mount*	mount;			/* what's mounted upon it */
 	Mhead*	hash;			/* Hash chain */
+	Mount*	simple;			/* avoid allocation for nmont == 1 */
+	Mount**	mount;			/* what's mounted upon it */
+	int nmount;
+};
+
+/* helper for iterating over mounts in Mount.id order for /proc/n/ns */
+struct Mindex
+{
+	Mhead	*head;
+	Mount	*mount;
 };
 
 struct Mntrah
@@ -505,10 +512,14 @@ struct Pgrp
 {
 	Ref;
 	RWLock	ns;			/* Namespace n read/one write lock */
+	
 	uchar	devmask[256/8];		/* Room for 256 devices */
-	Mount	*mntorder;		/* Ordered list of mounts */
-	Mount	**mntordertail;
+
 	Mhead	*mnthash[MNTHASH];
+
+	uvlong	mountid;		/* Mount.id generator */
+	Mindex	*index;			/* for generating /proc/n/ns */
+	int	nindex;
 };
 
 struct Rgrp
