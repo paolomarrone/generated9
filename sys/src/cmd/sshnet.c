@@ -33,7 +33,7 @@ enum
 #define TYPE(path)		((int)(path) & 0xFF)
 #define NUM(path)		((uint)(path)>>8)
 
-int sessionopen = 0;
+int sessionnum, sessionopen = 0;
 Channel *sshmsgchan;		/* chan(Msg*) */
 Channel *fsreqchan;		/* chan(Req*) */
 Channel *fsreqwaitchan;		/* chan(nil) */
@@ -1121,7 +1121,7 @@ fsflush(Req *r)
 static void
 handlemsg(Msg *m)
 {
-	int chan, win, pkt, lport, rport, n, ln, rn;
+	int chan, win, pkt, lport, rport, n, ln, rn, b;
 	char *s, *lhost, *rhost;
 	Client *c;
 
@@ -1179,6 +1179,7 @@ handlemsg(Msg *m)
 		if(unpack(m, "_uuuu", &chan, &n, &win, &pkt) < 0)
 			break;
 		if(chan == SESSIONCHAN){
+			sessionnum = n;
 			sessionopen++;
 			break;
 		}
@@ -1252,6 +1253,16 @@ handlemsg(Msg *m)
 		c->wq->ofcall.qid.path = c->wq->fid->qid.path;
 		respond(c->wq, nil);
 		c->wq = nil;
+		break;
+	case MSG_CHANNEL_REQUEST:
+		if(unpack(m, "_usb", &chan, &s, &n, &b) < 0)
+			break;
+		if(b == 0)
+			break;
+		if(chan == SESSIONCHAN)
+			sendmsg(pack(nil, "bu", MSG_CHANNEL_FAILURE, sessionnum));
+		else if((c = getclient(chan)) != nil)
+			sendmsg(pack(nil, "bu", MSG_CHANNEL_FAILURE, c->servernum));
 		break;
 	}
 	free(m);
