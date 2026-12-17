@@ -662,7 +662,7 @@ search(Fbuf *f, Hunk *h)
 void
 rejected(Hunk *h, char *fname)
 {
-	fprint(2, "%P:%d: skipping failed hunk %s:%d\n", fname, h->lnum, h->oldpath, h->oldln);
+	fprint(2, "%P:%d: skipping failed hunk %P:%d\n", fname, h->lnum, h->oldpath, h->oldln);
 	fprint(rejfd, "--- %s:%d \n", h->oldpath, h->oldln);
 	fprint(rejfd, "+++ %s:%d \n", h->newpath, h->newln);
 	fprint(rejfd, "@@ -%d,%d +%d,%d @@\n", h->oldln, h->oldcnt, h->newln, h->newcnt);
