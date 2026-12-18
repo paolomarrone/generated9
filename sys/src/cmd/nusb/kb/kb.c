@@ -1094,7 +1094,7 @@ threadmain(int argc, char* argv[])
 	for(i = n = 0; i < nelem(ud->ep); i++){
 		if((ep = ud->ep[i]) == nil)
 			continue;
-		if(ep->type != Eintr || ep->dir != Ein)
+		if(ep->type != Eintr || (ep->dir != Ein && ep->dir != Eboth))
 			continue;
 		switch(ep->iface->csp){
 		case KbdCSP:
