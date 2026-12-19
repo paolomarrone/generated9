@@ -28,12 +28,8 @@ fn clone{
 	mkdir -p $local/.git/refs/heads/
 	
 	cd $local
-	
-	>>.git/config {
-		echo '[remote "origin"]'
-		echo '	url='$remote
-	}
-	{git/get  $debug $branchflag $remote >[2=3] | awk '
+	hashfmt=()
+	{git/get  -c $debug $branchflag $remote >[2=3] | awk '
 		BEGIN{
 			headref=""
 			if(ENVIRON["branch"] != "")
@@ -61,6 +57,9 @@ fn clone{
 				close(outfile)
 			}
 		}
+		/^hashfmt /{
+			print $2 > "/env/hashfmt"
+		}
 		END{
 			if(headref != ""){
 				remote = headref;
@@ -77,6 +76,15 @@ fn clone{
 		}
 	'} |[3] tr '\x0d' '\x0a' >[1=2] || die 'could not clone repository'
 
+	hashfmt=`{cat /env/hashfmt}
+	>>.git/config {
+		echo '[remote "origin"]'
+		echo '	url='$remote
+		if(! ~ $#hashfmt 0){
+			echo '[extensions]'
+			echo '	objectformat = '$hashfmt
+		}
+	}
 	tree=.git/fs/HEAD/tree
 	lbranch=`{git/branch}
 	rbranch=`{echo $lbranch | subst 'heads' 'remotes/origin'}

@@ -53,8 +53,10 @@ getgseg(Chan *c)
 	if(x >= nelem(globalseg))
 		panic("getgseg");
 	g = globalseg[x];
-	if(g != nil)
+	if(g != nil && ((c->flag & COPEN) == 0 || g == c->aux))
 		incref(g);
+	else
+		g = nil;
 	unlock(&globalseglock);
 	if(g == nil)
 		error("global segment disappeared");
@@ -177,12 +179,14 @@ segmentopen(Chan *c, int omode)
 	Globalseg *g;
 
 	switch(TYPE(c)){
-	case Qsegdir:
-		omode &= ~ORCLOSE;
 	case Qtopdir:
-		if(omode != 0)
+		if(omode != OREAD)
 			error(Eisdir);
 		break;
+	case Qsegdir:
+		if((omode&~ORCLOSE) != OREAD)
+			error(Eisdir);
+		/* wet floor */
 	case Qctl:
 	case Qdata:
 		g = getgseg(c);
@@ -217,14 +221,21 @@ segmentremove(Chan *c)
 	lock(&globalseglock);
 	x = SEG(c);
 	g = globalseg[x];
-	if(g != nil && strcmp(g->uid, up->user) && !iseve()){
-		unlock(&globalseglock);
-		error(Eperm);
+	if(g != nil){
+		if((c->flag & COPEN) == 0){
+			if(strcmp(g->uid, up->user) && !iseve()){
+				unlock(&globalseglock);
+				error(Eperm);
+			}
+			globalseg[x] = nil;
+		} else if(g == c->aux){
+			globalseg[x] = nil;
+		} else {
+			g = nil;
+		}
 	}
-	globalseg[x] = nil;
 	unlock(&globalseglock);
-	if(g != nil)
-		putgseg(g);
+	putgseg(g);
 }
 
 static void
@@ -235,7 +246,7 @@ segmentclose(Chan *c)
 		case Qsegdir:
 			if(c->flag & CRCLOSE)
 				segmentremove(c);
-			break;
+			/* wet floor */
 		case Qctl:
 		case Qdata:
 			putgseg(c->aux);
@@ -289,6 +300,8 @@ segmentcreate(Chan *c, char *name, int omode, ulong perm)
 	if(xfree < 0)
 		error("too many global segments");
 	globalseg[xfree] = g;
+	c->aux = g;
+	incref(g);
 	unlock(&globalseglock);
 	poperror();
 

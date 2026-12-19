@@ -25,7 +25,6 @@ typedef struct Idxent	Idxent;
 enum {
 	Pathmax		= 512,
 	Npackcache	= 32,
-	Hashsz		= 20,
 	Pktmax		= 65536,
 	KiB		= 1024,
 	MiB		= 1024*KiB,
@@ -78,7 +77,7 @@ struct Objlist {
 };
 
 struct Hash {
-	uchar h[20];
+	uchar h[SHA2_256dlen];
 };
 
 struct Conn {
@@ -93,6 +92,7 @@ struct Conn {
 	char	sideband;
 	char	sideband64k;
 	char	report;
+	char	hashfmt[8];
 
 	/* only used by http */
 	int cfd;
@@ -262,6 +262,9 @@ extern Hash	Zhash;
 extern int	chattygit;
 extern int	interactive;
 extern int	gitdirmode;
+extern char*	hashfmt;
+extern int	hashsz;
+extern DigestState* (*hashfn)(uchar*, ulong, uchar*, DigestState*);
 
 #pragma varargck type "H" Hash
 #pragma varargck type "T" int

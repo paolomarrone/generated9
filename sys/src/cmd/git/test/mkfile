@@ -14,7 +14,7 @@ TEST=\
 
 </sys/src/cmd/mktest
 
-$cputype.git:
+$cputype.git:V:
 	@{cd .. && objtype=$cputype mk install 'BIN=test/'$target}
 
 test:V:	$cputype.git

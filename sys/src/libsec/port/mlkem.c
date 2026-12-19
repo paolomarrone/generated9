@@ -92,14 +92,14 @@ static short
 mlk_montgomery_reduce(long a)
 {
 	/* check-magic: 62209 == unsigned_mod(pow(MLKEM_Q, -1, 2^16), 2^16) */
-	const ulong QINV = 62209;
+	ulong QINV = 62209;
 
 	/* Compute a*q^{-1} mod 2^16 in unsigned representatives. */
-	const u16int a_reduced = (u16int)(a & (long)0xffff);
-	const u16int a_inverted = (a_reduced * QINV) & 0xffff;
+	u16int a_reduced = (u16int)(a & (long)0xffff);
+	u16int a_inverted = (a_reduced * QINV) & 0xffff;
 
 	/* Lift to signed canonical representative mod 2^16. */
-	const short t = (short)a_inverted;
+	short t = (short)a_inverted;
 
 	long r;
 
@@ -140,7 +140,7 @@ mlk_barrett_reduce(short a)
 	 * Here, we assume it's sign-preserving "arithmetic" shift right.
 	 * See (C99 6.5.7 (5))
 	 */
-	const long t = (20159 * a + ((long)1 << 25)) >> 26;
+	long t = (20159 * a + ((long)1 << 25)) >> 26;
 
 	/*
 	 * t is in -10 .. +10, so we need 32-bit math to
@@ -201,7 +201,7 @@ mlk_poly_reduce(mlk_poly *r)
  * - We use destructive version (output=first input) to avoid
  *	reasoning about aliasing in the CBMC specification */
 static void
-mlk_poly_add(mlk_poly *r, const mlk_poly *b)
+mlk_poly_add(mlk_poly *r, mlk_poly *b)
 {
 	unsigned i;
 	for(i = 0; i < MLKEM_N; i++){
@@ -214,7 +214,7 @@ mlk_poly_add(mlk_poly *r, const mlk_poly *b)
  * - We use destructive version (output=first input) to avoid
  *	reasoning about aliasing in the CBMC specification */
 static void
-mlk_poly_sub(mlk_poly *r, const mlk_poly *b)
+mlk_poly_sub(mlk_poly *r, mlk_poly *b)
 {
 	unsigned i;
 	for(i = 0; i < MLKEM_N; i++){
@@ -243,7 +243,7 @@ static int mlk_zetas[128] = {
  *	multiplication cache ('mulcache'). This idea originates
  *	from @[NeonNTT] and is used at the C level here. */
 static void
-mlk_poly_mulcache_compute(mlk_poly_mulcache *x, const mlk_poly *a)
+mlk_poly_mulcache_compute(mlk_poly_mulcache *x, mlk_poly *a)
 {
 	unsigned i;
 	for(i = 0; i < MLKEM_N / 4; i++){
@@ -338,7 +338,7 @@ mlk_poly_invntt_tomont(mlk_poly *p)
  *	target buffer. This avoids shifting the buffer base in the
  *	caller, which appears tricky to reason about. */
 static unsigned
-mlk_rej_uniform(short *r, unsigned target, unsigned offset, const uchar *buf, unsigned buflen)
+mlk_rej_uniform(short *r, unsigned target, unsigned offset, uchar *buf, unsigned buflen)
 {
 	unsigned ctr, pos;
 	short val0, val1;
@@ -405,7 +405,7 @@ mlk_poly_rej_uniform(mlk_poly *entry, uchar seed[MLKEM_SYMBYTES + 2])
  * @return 32-bit unsigned integer loaded from @p x.
  */
 static ulong
-mlk_load32_littleendian(const uchar x[4])
+mlk_load32_littleendian(uchar x[4])
 {
 	ulong r;
 	r = (ulong)x[0];
@@ -417,7 +417,7 @@ mlk_load32_littleendian(const uchar x[4])
 
 /* Reference: `cbd2()` in the reference implementation @[REF]. */
 static void
-mlk_poly_cbd2(mlk_poly *r, const uchar buf[2 * MLKEM_N / 4])
+mlk_poly_cbd2(mlk_poly *r, uchar buf[2 * MLKEM_N / 4])
 {
 	unsigned i;
 	for(i = 0; i < MLKEM_N / 8; i++){
@@ -427,8 +427,8 @@ mlk_poly_cbd2(mlk_poly *r, const uchar buf[2 * MLKEM_N / 4])
 		d += (t >> 1) & 0x55555555;
 
 		for(j = 0; j < 8; j++){
-			const short a = (d >> (4 * j + 0)) & 0x3;
-			const short b = (d >> (4 * j + 2)) & 0x3;
+			short a = (d >> (4 * j + 0)) & 0x3;
+			short b = (d >> (4 * j + 2)) & 0x3;
 			r->coeffs[8 * i + j] = (short)(a - b);
 		}
 	}
@@ -446,7 +446,7 @@ mlk_poly_cbd2(mlk_poly *r, const uchar buf[2 * MLKEM_N / 4])
  * @return 32-bit unsigned integer loaded from @p x (most significant byte is zero).
  */
 static ulong
-mlk_load24_littleendian(const uchar x[3])
+mlk_load24_littleendian(uchar x[3])
 {
 	ulong r;
 	r = (ulong)x[0];
@@ -457,19 +457,19 @@ mlk_load24_littleendian(const uchar x[3])
 
 /* Reference: `cbd3()` in the reference implementation @[REF]. */
 static void
-mlk_poly_cbd3(mlk_poly *r, const uchar buf[3 * MLKEM_N / 4])
+mlk_poly_cbd3(mlk_poly *r, uchar buf[3 * MLKEM_N / 4])
 {
 	unsigned i;
 	for(i = 0; i < MLKEM_N / 4; i++){
 		unsigned j;
-		const ulong t = mlk_load24_littleendian(buf + 3 * i);
+		ulong t = mlk_load24_littleendian(buf + 3 * i);
 		ulong d = t & 0x00249249;
 		d += (t >> 1) & 0x00249249;
 		d += (t >> 2) & 0x00249249;
 
 		for(j = 0; j < 4; j++){
-			const short a = (d >> (6 * j + 0)) & 0x7;
-			const short b = (d >> (6 * j + 3)) & 0x7;
+			short a = (d >> (6 * j + 0)) & 0x7;
+			short b = (d >> (6 * j + 3)) & 0x7;
 			r->coeffs[4 * i + j] = (short)(a - b);
 		}
 	}
@@ -641,7 +641,7 @@ mlk_scalar_decompress_d11(u16int u)
  *	The reference implementation works with coefficients
  *	in the range [-(MLKEM_Q-1), MLKEM_Q-1]. */
 static void
-mlk_poly_compress_d4(uchar r[MLKEM_POLYCOMPRESSEDBYTES_D4], const mlk_poly *a)
+mlk_poly_compress_d4(uchar r[MLKEM_POLYCOMPRESSEDBYTES_D4], mlk_poly *a)
 {
 	unsigned i;
 
@@ -665,7 +665,7 @@ mlk_poly_compress_d4(uchar r[MLKEM_POLYCOMPRESSEDBYTES_D4], const mlk_poly *a)
  *	The reference implementation works with coefficients
  *	in the range [-(MLKEM_Q-1), MLKEM_Q-1]. */
 static void
-mlk_poly_compress_d10(uchar r[MLKEM_POLYCOMPRESSEDBYTES_D10], const mlk_poly *a)
+mlk_poly_compress_d10(uchar r[MLKEM_POLYCOMPRESSEDBYTES_D10], mlk_poly *a)
 {
 	unsigned j;
 	for(j = 0; j < MLKEM_N / 4; j++){
@@ -688,7 +688,7 @@ mlk_poly_compress_d10(uchar r[MLKEM_POLYCOMPRESSEDBYTES_D10], const mlk_poly *a)
 
 /* Reference: `poly_decompress()` in the reference implementation @[REF], for ML-KEM-{512,768}. */
 static void
-mlk_poly_decompress_d4(mlk_poly *r, const uchar a[MLKEM_POLYCOMPRESSEDBYTES_D4])
+mlk_poly_decompress_d4(mlk_poly *r, uchar a[MLKEM_POLYCOMPRESSEDBYTES_D4])
 {
 	unsigned i;
 	for(i = 0; i < MLKEM_N / 2; i++){
@@ -700,13 +700,13 @@ mlk_poly_decompress_d4(mlk_poly *r, const uchar a[MLKEM_POLYCOMPRESSEDBYTES_D4])
 
 /* Reference: Embedded into `polyvec_decompress()` in the reference implementation, for ML-KEM-{512,768}. */
 static void
-mlk_poly_decompress_d10(mlk_poly *r, const uchar a[MLKEM_POLYCOMPRESSEDBYTES_D10])
+mlk_poly_decompress_d10(mlk_poly *r, uchar a[MLKEM_POLYCOMPRESSEDBYTES_D10])
 {
 	unsigned j;
 	for(j = 0; j < MLKEM_N / 4; j++){
 		unsigned k;
 		u16int t[4];
-		uchar const *base = &a[5 * j];
+		uchar *base = &a[5 * j];
 
 		t[0] = 0x3FF & ((base[0] >> 0) | ((u16int)base[1] << 8));
 		t[1] = 0x3FF & ((base[1] >> 2) | ((u16int)base[2] << 6));
@@ -725,7 +725,7 @@ mlk_poly_decompress_d10(mlk_poly *r, const uchar a[MLKEM_POLYCOMPRESSEDBYTES_D10
  *	The reference implementation works with coefficients
  *	in the range [-(MLKEM_Q-1), MLKEM_Q-1]. */
 static void
-mlk_poly_compress_d5(uchar r[MLKEM_POLYCOMPRESSEDBYTES_D5], const mlk_poly *a)
+mlk_poly_compress_d5(uchar r[MLKEM_POLYCOMPRESSEDBYTES_D5], mlk_poly *a)
 {
 	unsigned i;
 
@@ -749,7 +749,7 @@ mlk_poly_compress_d5(uchar r[MLKEM_POLYCOMPRESSEDBYTES_D5], const mlk_poly *a)
  *	The reference implementation works with coefficients
  *	in the range [-(MLKEM_Q-1), MLKEM_Q-1]. */
 static void
-mlk_poly_compress_d11(uchar r[MLKEM_POLYCOMPRESSEDBYTES_D11], const mlk_poly *a)
+mlk_poly_compress_d11(uchar r[MLKEM_POLYCOMPRESSEDBYTES_D11], mlk_poly *a)
 {
 	unsigned j;
 
@@ -779,13 +779,13 @@ mlk_poly_compress_d11(uchar r[MLKEM_POLYCOMPRESSEDBYTES_D11], const mlk_poly *a)
 
 /* Reference: `poly_decompress()` in the reference implementation @[REF], for ML-KEM-1024. */
 static void
-mlk_poly_decompress_d5(mlk_poly *r, const uchar a[MLKEM_POLYCOMPRESSEDBYTES_D5])
+mlk_poly_decompress_d5(mlk_poly *r, uchar a[MLKEM_POLYCOMPRESSEDBYTES_D5])
 {
 	unsigned i;
 	for(i = 0; i < MLKEM_N / 8; i++){
 		unsigned j;
 		uchar t[8];
-		const unsigned offset = i * 5;
+		unsigned offset = i * 5;
 		/*
 		 * Explicitly truncate to avoid warning about
 		 * implicit truncation in CBMC and unwind loop for ease
@@ -814,13 +814,13 @@ mlk_poly_decompress_d5(mlk_poly *r, const uchar a[MLKEM_POLYCOMPRESSEDBYTES_D5])
 
 /* Reference: Embedded into `polyvec_decompress()` in the reference implementation, for ML-KEM-1024. */
 static void
-mlk_poly_decompress_d11(mlk_poly *r, const uchar a[MLKEM_POLYCOMPRESSEDBYTES_D11])
+mlk_poly_decompress_d11(mlk_poly *r, uchar a[MLKEM_POLYCOMPRESSEDBYTES_D11])
 {
 	unsigned j;
 	for(j = 0; j < MLKEM_N / 8; j++){
 		unsigned k;
 		u16int t[8];
-		uchar const *base = &a[11 * j];
+		uchar *base = &a[11 * j];
 		t[0] = 0x7FF & ((base[0] >> 0) | ((u16int)base[1] << 8));
 		t[1] = 0x7FF & ((base[1] >> 3) | ((u16int)base[2] << 5));
 		t[2] = 0x7FF & ((base[2] >> 6) | ((u16int)base[3] << 2) | ((u16int)base[4] << 10));
@@ -842,15 +842,15 @@ mlk_poly_decompress_d11(mlk_poly *r, const uchar a[MLKEM_POLYCOMPRESSEDBYTES_D11
  *	The reference implementation works with coefficients
  *	in the range [-(MLKEM_Q-1), MLKEM_Q-1]. */
 static void
-mlk_poly_tobytes(uchar r[MLKEM_POLYBYTES], const mlk_poly *a)
+mlk_poly_tobytes(uchar r[MLKEM_POLYBYTES], mlk_poly *a)
 {
 	unsigned i;
 
 	for(i = 0; i < MLKEM_N / 2; i++){
 		/* The conversion to u16int is safe since we assume that
 		 * the coefficients of `a` are non-negative. */
-		const u16int t0 = a->coeffs[2 * i];
-		const u16int t1 = a->coeffs[2 * i + 1];
+		u16int t0 = a->coeffs[2 * i];
+		u16int t1 = a->coeffs[2 * i + 1];
 		/*
 		 * t0 and t1 are both < MLKEM_Q, so contain at most 12 bits each of
 		 * significant data, so these can be packed into 24 bits or exactly
@@ -877,13 +877,13 @@ mlk_poly_tobytes(uchar r[MLKEM_POLYBYTES], const mlk_poly *a)
 
 /* Reference: `poly_frombytes()` in the reference implementation @[REF]. */
 static void
-mlk_poly_frombytes(mlk_poly *r, const uchar a[MLKEM_POLYBYTES])
+mlk_poly_frombytes(mlk_poly *r, uchar a[MLKEM_POLYBYTES])
 {
 	unsigned i;
 	for(i = 0; i < MLKEM_N / 2; i++){
-		const uchar t0 = a[3 * i + 0];
-		const uchar t1 = a[3 * i + 1];
-		const uchar t2 = a[3 * i + 2];
+		uchar t0 = a[3 * i + 0];
+		uchar t1 = a[3 * i + 1];
+		uchar t2 = a[3 * i + 2];
 		r->coeffs[2 * i + 0] = (short)(t0 | ((t1 << 8) & 0xFFF));
 		r->coeffs[2 * i + 1] = (short)((t1 >> 4) | (t2 << 4));
 	}
@@ -898,7 +898,7 @@ mlk_poly_frombytes(mlk_poly *r, const uchar a[MLKEM_POLYBYTES])
  *	`(msg[i] >> j) & 1` which the compiler can reason must
  *	be either 0 or 1. */
 static void
-mlk_poly_frommsg(mlk_poly *r, const uchar *msg)
+mlk_poly_frommsg(mlk_poly *r, uchar *msg)
 {
 	unsigned i;
 
@@ -921,7 +921,7 @@ mlk_poly_frommsg(mlk_poly *r, const uchar *msg)
  *	in the range [-(MLKEM_Q-1), MLKEM_Q-1].
  */
 static void
-mlk_poly_tomsg(uchar *msg, const mlk_poly *a)
+mlk_poly_tomsg(uchar *msg, mlk_poly *a)
 {
 	unsigned i;
 
@@ -941,7 +941,7 @@ mlk_poly_tomsg(uchar *msg, const mlk_poly *a)
  *	The reference implementation works with coefficients
  *	in the range [-(MLKEM_Q-1), MLKEM_Q-1]. */
 static void
-mlk_polyvec_tobytes(int level, uchar *r, const mlk_polyvec *a)
+mlk_polyvec_tobytes(int level, uchar *r, mlk_polyvec *a)
 {
 	unsigned i;
 
@@ -951,7 +951,7 @@ mlk_polyvec_tobytes(int level, uchar *r, const mlk_polyvec *a)
 
 /* Reference: `polyvec_frombytes()` in the reference implementation @[REF]. */
 static void
-mlk_polyvec_frombytes(int level, mlk_polyvec *r, const uchar *a)
+mlk_polyvec_frombytes(int level, mlk_polyvec *r, uchar *a)
 {
 	unsigned i;
 	for(i = 0; i < level; i++)
@@ -998,7 +998,7 @@ mlk_polyvec_tomont(int level, mlk_polyvec *r)
  *	multiplication cache ('mulcache'). This idea originates
  *	from @[NeonNTT] and is used at the C level here. */
 static void
-mlk_polyvec_mulcache_compute(int level, mlk_polyvec_mulcache *x, const mlk_polyvec *a)
+mlk_polyvec_mulcache_compute(int level, mlk_polyvec_mulcache *x, mlk_polyvec *a)
 {
 	unsigned i;
 	for(i = 0; i < level; i++)
@@ -1025,7 +1025,7 @@ mlk_polyvec_reduce(int level, mlk_polyvec *r)
  * - We use destructive version (output=first input) to avoid
  *	reasoning about aliasing in the CBMC specification */
 static void
-mlk_polyvec_add(int level, mlk_polyvec *r, const mlk_polyvec *b)
+mlk_polyvec_add(int level, mlk_polyvec *r, mlk_polyvec *b)
 {
 	unsigned i;
 	for(i = 0; i < level; i++)
@@ -1043,7 +1043,7 @@ mlk_polyvec_add(int level, mlk_polyvec *r, const mlk_polyvec *b)
  *	more modular reductions since it reduces after every modular
  *	multiplication. */
 static void
-mlk_polyvec_basemul_acc_montgomery_cached(int level, mlk_poly *r, const mlk_polyvec *a, const mlk_polyvec *b, const mlk_polyvec_mulcache *b_cache)
+mlk_polyvec_basemul_acc_montgomery_cached(int level, mlk_poly *r, mlk_polyvec *a, mlk_polyvec *b, mlk_polyvec_mulcache *b_cache)
 {
 	unsigned i;
 
@@ -1067,7 +1067,7 @@ mlk_polyvec_basemul_acc_montgomery_cached(int level, mlk_poly *r, const mlk_poly
  * polynomial v.
  */
 static void
-mlk_pack_ciphertext(int level, uchar *r, const mlk_polyvec *b, mlk_poly *v)
+mlk_pack_ciphertext(int level, uchar *r, mlk_polyvec *b, mlk_poly *v)
 {
 	uint i;
 
@@ -1097,7 +1097,7 @@ mlk_pack_ciphertext(int level, uchar *r, const mlk_polyvec *b, mlk_poly *v)
  * inverse of mlk_pack_ciphertext.
  */
 static void
-mlk_unpack_ciphertext(int level, mlk_polyvec *b, mlk_poly *v, const uchar *c)
+mlk_unpack_ciphertext(int level, mlk_polyvec *b, mlk_poly *v, uchar *c)
 {
 	uint i;
 
@@ -1124,7 +1124,7 @@ mlk_unpack_ciphertext(int level, mlk_polyvec *b, mlk_poly *v, const uchar *c)
 
 /* Reference: `gen_matrix()` in the reference implementation @[REF]. */
 static void
-mlk_gen_matrix(int level, mlk_polymat *a, const uchar seed[MLKEM_SYMBYTES], int transposed)
+mlk_gen_matrix(int level, mlk_polymat *a, uchar seed[MLKEM_SYMBYTES], int transposed)
 {
 	unsigned i;
 	uchar seed_ext[MLKEM_SYMBYTES + 2];
@@ -1154,7 +1154,7 @@ mlk_gen_matrix(int level, mlk_polymat *a, const uchar seed[MLKEM_SYMBYTES], int 
  * Compute matrix-vector product in NTT domain, via Montgomery multiplication.
  */
 static void
-mlk_matvec_mul(int level, mlk_polyvec *out, const mlk_polymat *a, const mlk_polyvec *v, const mlk_polyvec_mulcache *vc)
+mlk_matvec_mul(int level, mlk_polyvec *out, mlk_polymat *a, mlk_polyvec *v, mlk_polyvec_mulcache *vc)
 {
 	unsigned i;
 	for(i = 0; i < level; i++)
@@ -1166,7 +1166,7 @@ mlk_matvec_mul(int level, mlk_polyvec *out, const mlk_polymat *a, const mlk_poly
  * mlk_keypair_derand().
  */
 static void
-mlk_keypair_getnoise_eta1(int level, mlk_polyvec *pv, mlk_polyvec *e, const uchar seed[MLKEM_SYMBYTES])
+mlk_keypair_getnoise_eta1(int level, mlk_polyvec *pv, mlk_polyvec *e, uchar seed[MLKEM_SYMBYTES])
 {
 	unsigned i;
 	uchar buf[3 * MLKEM_N / 4];
@@ -1220,7 +1220,7 @@ mlk_keypair_getnoise_eta1(int level, mlk_polyvec *pv, mlk_polyvec *e, const ucha
  * mlk_indcpa_enc().
  */
 static void
-mlk_enc_getnoise_eta1_eta2(int level, mlk_polyvec *sp, mlk_polyvec *ep, mlk_poly *epp, const uchar coins[MLKEM_SYMBYTES])
+mlk_enc_getnoise_eta1_eta2(int level, mlk_polyvec *sp, mlk_polyvec *ep, mlk_poly *epp, uchar coins[MLKEM_SYMBYTES])
 {
 	unsigned i;
 	uchar buf[3 * MLKEM_N / 4];
@@ -1286,10 +1286,10 @@ struct MLKEMstate {
  * - We include buffer zeroization.
  */
 static void
-mlk_indcpa_keypair_derand(int level, MLKEMstate *state, uchar *pk, uchar *sk, const uchar coins[MLKEM_SYMBYTES])
+mlk_indcpa_keypair_derand(int level, MLKEMstate *state, uchar *pk, uchar *sk, uchar coins[MLKEM_SYMBYTES])
 {
-	const uchar *publicseed;
-	const uchar *noiseseed;
+	uchar *publicseed;
+	uchar *noiseseed;
 	uchar buf[2 * MLKEM_SYMBYTES];
 	uchar coins_with_domain_separator[MLKEM_SYMBYTES + 1];
 	mlk_polyvec *e;
@@ -1332,7 +1332,7 @@ mlk_indcpa_keypair_derand(int level, MLKEMstate *state, uchar *pk, uchar *sk, co
  *	- We include buffer zeroization.
  */
 static void
-mlk_indcpa_enc(int level, MLKEMstate *state, uchar *c, const uchar *m, const uchar *pk, const uchar coins[MLKEM_SYMBYTES])
+mlk_indcpa_enc(int level, MLKEMstate *state, uchar *c, uchar *m, uchar *pk, uchar coins[MLKEM_SYMBYTES])
 {
 	uchar seed[MLKEM_SYMBYTES];
 	mlk_polyvec *sp, *ep, *b;
@@ -1373,7 +1373,7 @@ mlk_indcpa_enc(int level, MLKEMstate *state, uchar *c, const uchar *m, const uch
 }
 
 static void
-mlk_indcpa_dec(int level, MLKEMstate *state, uchar *m, const uchar *c, const uchar *sk)
+mlk_indcpa_dec(int level, MLKEMstate *state, uchar *m, uchar *c, uchar *sk)
 {
 	mlk_poly v, sb;
 	mlk_polyvec *b;
@@ -1395,7 +1395,7 @@ mlk_indcpa_dec(int level, MLKEMstate *state, uchar *m, const uchar *c, const uch
 }
 
 static int
-mlk_kem_check_pk(int level, const uchar *pk)
+mlk_kem_check_pk(int level, uchar *pk)
 {
 	mlk_polyvec p;
 	uchar p_reencoded[MLKEM_POLYVECBYTES(K1024)];
@@ -1407,7 +1407,7 @@ mlk_kem_check_pk(int level, const uchar *pk)
 }
 
 static int
-mlk_kem_check_sk(int level, const uchar *sk)
+mlk_kem_check_sk(int level, uchar *sk)
 {
 	uchar test[MLKEM_SYMBYTES];
 
@@ -1443,7 +1443,7 @@ mlk_kem_keypair_x(int level, uchar *pk, uchar *sk, uchar *coins)
 }
 
 int
-mlk_kem_enc_x(int level, uchar *ct, uchar *ss, const uchar *pk, uchar *coins)
+mlk_kem_enc_x(int level, uchar *ct, uchar *ss, uchar *pk, uchar *coins)
 {
 	int ret;
 	uchar buf[2 * MLKEM_SYMBYTES];
@@ -1470,7 +1470,7 @@ mlk_kem_enc_x(int level, uchar *ct, uchar *ss, const uchar *pk, uchar *coins)
 	memcpy(ss, kr, MLKEM_SYMBYTES);
 
 cleanup:
-	memset(kr, 0, sizeof buf);
+	memset(kr, 0, sizeof kr);
 	memset(buf, 0, sizeof buf);
 	memset(state, 0, sizeof *state);
 	free(state);
@@ -1478,11 +1478,11 @@ cleanup:
 }
 
 int
-mlk_kem_dec_x(int level, uchar *ss, const uchar *ct, const uchar *sk)
+mlk_kem_dec_x(int level, uchar *ss, uchar *ct, uchar *sk)
 {
 	int ret;
 	uchar fail;
-	const uchar *pk = sk + MLKEM_POLYVECBYTES(level);
+	uchar *pk = sk + MLKEM_POLYVECBYTES(level);
 	uchar buf[2 * MLKEM_SYMBYTES];
 	uchar kr[2 * MLKEM_SYMBYTES];
 	uchar tmp[MLKEM_SYMBYTES + MLKEM1024_IND_BYTES];
@@ -1583,7 +1583,7 @@ mlkem1024_keypair(uchar *pk, uchar *sk)
 }
 
 int
-mlkem512_enc(uchar *ct, uchar *ss, const uchar *pk)
+mlkem512_enc(uchar *ct, uchar *ss, uchar *pk)
 {
 	uchar coins[MLKEM_SYMBYTES];
 	int r;
@@ -1595,7 +1595,7 @@ mlkem512_enc(uchar *ct, uchar *ss, const uchar *pk)
 }
 
 int
-mlkem768_enc(uchar *ct, uchar *ss, const uchar *pk)
+mlkem768_enc(uchar *ct, uchar *ss, uchar *pk)
 {
 	uchar coins[MLKEM_SYMBYTES];
 	int r;
@@ -1607,7 +1607,7 @@ mlkem768_enc(uchar *ct, uchar *ss, const uchar *pk)
 }
 
 int
-mlkem1024_enc(uchar *ct, uchar *ss, const uchar *pk)
+mlkem1024_enc(uchar *ct, uchar *ss, uchar *pk)
 {
 	uchar coins[MLKEM_SYMBYTES];
 	int r;
@@ -1619,19 +1619,19 @@ mlkem1024_enc(uchar *ct, uchar *ss, const uchar *pk)
 }
 
 int
-mlkem512_dec(uchar *ss, const uchar *ct, const uchar *sk)
+mlkem512_dec(uchar *ss, uchar *ct, uchar *sk)
 {
 	return mlk_kem_dec_x(K512, ss, ct, sk);
 }
 
 int
-mlkem768_dec(uchar *ss, const uchar *ct, const uchar *sk)
+mlkem768_dec(uchar *ss, uchar *ct, uchar *sk)
 {
 	return mlk_kem_dec_x(K768, ss, ct, sk);
 }
 
 int
-mlkem1024_dec(uchar *ss, const uchar *ct, const uchar *sk)
+mlkem1024_dec(uchar *ss, uchar *ct, uchar *sk)
 {
 	return mlk_kem_dec_x(K1024, ss, ct, sk);
 }

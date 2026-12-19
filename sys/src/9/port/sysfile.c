@@ -342,44 +342,37 @@ sysclose(va_list list)
 long
 unionread(Chan *c, void *va, long n)
 {
-	int i;
 	long nr;
-	Mhead *m;
-	Mount *mount;
 
 	eqlock(&c->umqlock);
-	m = c->umh;
-	rlock(&m->lock);
-	mount = m->mount;
-	/* bring mount in sync with c->uri and c->umc */
-	for(i = 0; mount != nil && i < c->uri; i++)
-		mount = mount->next;
+	for(;;){
+		nr = 0;
 
-	nr = 0;
-	while(mount != nil){
 		/* Error causes component of union to be skipped */
-		if(mount->to != nil && !waserror()){
+		if(!waserror()){
 			if(c->umc == nil){
-				c->umc = cclone(mount->to);
+				if((c->umc = uniondir(c->umh, c->uri)) == nil){
+					poperror();
+					break;
+				}
+				c->umc = cunique(c->umc);
 				c->umc = devtab[c->umc->type]->open(c->umc, OREAD);
 			}
-	
 			nr = devtab[c->umc->type]->read(c->umc, va, n, c->umc->offset);
 			c->umc->offset += nr;
 			poperror();
 		}
+
 		if(nr > 0)
 			break;
 
 		/* Advance to next element */
-		c->uri++;
 		if(c->umc != nil){
 			cclose(c->umc);
 			c->umc = nil;
 		}
-		mount = mount->next;
+		c->uri++;
 	}
-	runlock(&m->lock);
 	qunlock(&c->umqlock);
 	return nr;
 }
@@ -388,11 +381,11 @@ static void
 unionrewind(Chan *c)
 {
 	eqlock(&c->umqlock);
-	c->uri = 0;
 	if(c->umc != nil){
 		cclose(c->umc);
 		c->umc = nil;
 	}
+	c->uri = 0;
 	qunlock(&c->umqlock);
 }
 
@@ -560,9 +553,8 @@ mountfix(Chan *c, uchar *op, long n, long maxn)
 	int nbuf, nname;
 	Chan *nc;
 	Mhead *mh;
-	Mount *m;
 	uchar *p;
-	int dirlen, rest;
+	int dirlen, rest, i;
 	long l;
 	uchar *buf, *e;
 	Dir d;
@@ -582,8 +574,8 @@ mountfix(Chan *c, uchar *op, long n, long maxn)
 			 * in the union, don't rewrite anything.
 			 */
 			rlock(&mh->lock);
-			for(m = mh->mount; m != nil; m = m->next){
-				if(eqchantdqid(m->to, d.type, d.dev, d.qid, 1)){
+			for(i = 0; i < mh->nmount; i++){
+				if(eqchantdqid(mh->mount[i]->to, d.type, d.dev, d.qid, 1)){
 					runlock(&mh->lock);
 					goto Norewrite;
 				}

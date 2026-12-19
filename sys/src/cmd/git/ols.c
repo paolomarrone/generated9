@@ -62,7 +62,7 @@ olsreadpacked(Objlist *ols, Hash *h)
 			continue;
 		j = 0;
 		while(j < ols->nent){
-			if(readn(ols->fd, h->h, sizeof(h->h)) != sizeof(h->h))
+			if(readn(ols->fd, h->h, hashsz) != hashsz)
 				continue;
 			ols->state = Siter;
 			ols->packidx = i;
@@ -81,7 +81,7 @@ step:
 int
 olsreadloose(Objlist *ols, Hash *h)
 {
-	char buf[64], *p;
+	char buf[128], *p;
 	int i, j, n;
 
 	i = ols->topidx;

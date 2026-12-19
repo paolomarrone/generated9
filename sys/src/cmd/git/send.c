@@ -79,7 +79,7 @@ readours(Hash **tailp, char ***refp)
 		dprint(1, "update: %H %s\n", tail[i], ref[i]);
 	*tailp = tail;
 	*refp = ref;
-	return nu;	
+	return nu;
 }
 
 int
@@ -90,9 +90,10 @@ sendpack(Conn *c)
 	char buf[Pktmax], *sp[3];
 	Hash h, *theirs, *ours;
 	Object *a, *b, *p, *o;
-	char **refs;
+	char *f, **refs;
 	Map *map, *m;
 
+	f = "sha1";
 	first = 1;
 	nours = readours(&ours, &refs);
 	theirs = nil;
@@ -110,8 +111,13 @@ sendpack(Conn *c)
 			return -1;
 		if(n == 0)
 			break;
-		if(first && n > strlen(buf))
+		if(first && n > strlen(buf)){
 			parsecaps(buf + strlen(buf) + 1, c);
+			if(c->hashfmt[0] != 0)
+				f = c->hashfmt;
+			if(strcmp(f, hashfmt) != 0)
+				sysfatal("mismatched hash format: remote %s, local %s", f, hashfmt);
+		}
 		first = 0;
 
 		if(getfields(buf, sp, nelem(sp), 1, " \t\r\n") != 2)
@@ -136,6 +142,7 @@ sendpack(Conn *c)
 	if(writephase(c) == -1)
 		return -1;
 	send = 0;
+	first = 1;
 	if(force)
 		send=1;
 	for(i = 0; i < nmap; i++){
@@ -177,12 +184,16 @@ sendpack(Conn *c)
 		 * Github doesn't advertise any capabilities, so we can't check
 		 * for compatibility. We just need to add it blindly.
 		 */
-		if(i == 0 && c->report){
+		if(first){
 			buf[n++] = '\0';
-			n += snprint(buf + n, sizeof(buf) - n, " report-status");
+			if(c->report)
+				n += snprint(buf + n, sizeof(buf) - n, " report-status");
+			if(strcmp(hashfmt, "sha1") != 0)
+				n += snprint(buf + n, sizeof(buf) - n, " object-format=%s", hashfmt);
 		}
 		if(writepkt(c, buf, n) == -1)
 			sysfatal("unable to send update pkt");
+		first = 0;
 		send = 1;
 	}
 	flushpkt(c);

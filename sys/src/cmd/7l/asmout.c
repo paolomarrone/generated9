@@ -58,7 +58,7 @@ static long	opload(int);
 static long	opstore(int);
 static long	omovlit(int, Prog*, Adr*, int);
 static int	movesize(int);
-static long	oaddi(long, long, int, int);
+static long	oaddi(Prog*, long, int, int);
 
 /*
  * valid pstate field values, and value to use in instruction
@@ -119,7 +119,7 @@ asmout(Prog *p, Optab *o)
 		if(r == NREG)
 			r = rt;
 		v = regoff(&p->from);
-		o1 = oaddi(o1, v, r, rt);
+		o1 |= oaddi(p, v, r, rt);
 		break;
 
 	case 3:		/* op R<<n[,R],R (shifted register) */
@@ -143,11 +143,7 @@ asmout(Prog *p, Optab *o)
 		if(r == 0)
 			r = REGZERO;
 		v = regoff(&p->from);
-		if((v & 0xFFF000) != 0){
-			v >>= 12;
-			o1 |= 1<<22;	/* shift, by 12 */
-		}
-		o1 |= ((v& 0xFFF) << 10) | (r<<5) | rt;
+		o1 |= oaddi(p, v, r, rt);
 		break;
 
 	case 5:		/* b s; bl s */
@@ -450,13 +446,13 @@ asmout(Prog *p, Optab *o)
 		if(v < 0 || (v>>s) >= (1<<24))
 			goto Hugestxr;
 		hi = v - (v & (0xFFF<<s));
-		if((hi & 0xFFF) != 0)
-			diag("internal: miscalculated offset %ld [%d]\n%P", v, s, p);
+		if(hi > 0xFFF000)
+			goto Hugestxr;
 		//fprint(2, "v=%ld (%#lux) s=%d hi=%ld (%#lux) v'=%ld (%#lux)\n", v, v, s, hi, hi, ((v-hi)>>s)&0xFFF, ((v-hi)>>s)&0xFFF);
 		r = p->to.reg;
 		if(r == NREG)
 			r = o->param;
-		o1 = oaddi(opirr(AADD), hi, r, REGTMP);
+		o1 = opirr(AADD) | oaddi(p, hi, r, REGTMP);
 		o2 = olsr12u(opstr12(p->as), ((v-hi)>>s)&0xFFF, REGTMP, p->from.reg);
 		break;
 
@@ -470,13 +466,13 @@ asmout(Prog *p, Optab *o)
 		if(v < 0 || (v>>s) >= (1<<24))
 			goto Hugeldxr;
 		hi = v - (v & (0xFFF<<s));
-		if((hi & 0xFFF) != 0)
-			diag("internal: miscalculated offset %ld [%d]\n%P", v, s, p);
+		if(hi > 0xFFF000)
+			goto Hugeldxr;
 		//fprint(2, "v=%ld (%#lux) s=%d hi=%ld (%#lux) v'=%ld (%#lux)\n", v, v, s, hi, hi, ((v-hi)>>s)&0xFFF, ((v-hi)>>s)&0xFFF);
 		r = p->from.reg;
 		if(r == NREG)
 			r = o->param;
-		o1 = oaddi(opirr(AADD), hi, r, REGTMP);
+		o1 = opirr(AADD) | oaddi(p, hi, r, REGTMP);
 		o2 = olsr12u(opldr12(p->as), ((v-hi)>>s)&0xFFF, REGTMP, p->to.reg);
 		break;
 
@@ -1661,14 +1657,15 @@ olsxrr(int a, int b, int c, int d)
 }
 
 static long
-oaddi(long o1, long v, int r, int rt)
+oaddi(Prog *p, long v, int r, int rt)
 {
-	if((v & 0xFFF000) != 0){
+	if(v != 0 && (v & 0xFFF) == 0){
 		v >>= 12;
-		o1 |= 1<<22;
+		rt |= 1<<22;	/* shift, by 12 */
 	}
-	o1 |= ((v & 0xFFF) << 10) | (r<<5) | rt;
-	return o1;
+	if(v < 0 || v > 0xFFF)
+		diag("literal out of range\n%P", p);
+	return ((v & 0xFFF) << 10) | (r<<5) | rt;
 }
 
 /*
@@ -1682,44 +1679,35 @@ omovlit(int as, Prog *p, Adr *a, int dr)
 
 	if(p->cond == nil){	/* not in literal pool */
 		aclass(a);
-		/* TO DO: could be clever, and use general constant builder */
-		o1 = opirr(AADD);
-		v = instoffset;
-		if(v != 0 && (v & 0xFFF) == 0){
-			v >>= 12;
-			o1 |= 1<<22;	/* shift, by 12 */
-		}
-		if(v < 0 || v > 0xFFF)
-			diag("literal out of range\n%P", p);
-		o1 |= ((v& 0xFFF) << 10) | (REGZERO<<5) | dr;
-	}else{
-		fp = 0;
-		w = 0;	/* default: 32 bit, unsigned */
-		switch(as){
-		case AFMOVS:
-			fp = 1;
-			break;
-		case AFMOVD:
-			fp = 1;
-			w = 1;	/* 64 bit simd&fp */
-			break;
-		case AMOV:
-			if(p->cond->as == ADWORD)
-				w = 1;	/* 64 bit */
-			else if(p->cond->to.offset < 0)
-				w = 2;	/* sign extend */
-			break;
-		case AMOVB:
-		case AMOVH:
-		case AMOVW:
-			w = 2;	/* 32 bit, sign-extended to 64 */
-			break;
-		}
-		v = brdist(p, 0, 19, 2);
-		o1 = (w<<30)|(fp<<26)|(3<<27);
-		o1 |= (v&0x7FFFF)<<5;
-		o1 |= dr;
+		return opirr(AADD) | oaddi(p, instoffset, REGZERO, dr);
 	}
+
+	fp = 0;
+	w = 0;	/* default: 32 bit, unsigned */
+	switch(as){
+	case AFMOVS:
+		fp = 1;
+		break;
+	case AFMOVD:
+		fp = 1;
+		w = 1;	/* 64 bit simd&fp */
+		break;
+	case AMOV:
+		if(p->cond->as == ADWORD)
+			w = 1;	/* 64 bit */
+		else if(p->cond->to.offset < 0)
+			w = 2;	/* sign extend */
+		break;
+	case AMOVB:
+	case AMOVH:
+	case AMOVW:
+		w = 2;	/* 32 bit, sign-extended to 64 */
+		break;
+	}
+	v = brdist(p, 0, 19, 2);
+	o1 = (w<<30)|(fp<<26)|(3<<27);
+	o1 |= (v&0x7FFFF)<<5;
+	o1 |= dr;
 	return o1;
 }
 

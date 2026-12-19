@@ -4,7 +4,7 @@ rfork en
 
 gitup
 
-flagfmt='a:listall, b:baseref ref, r:remove, n:newbr, s:stay, m:merge, M:nomod'
+flagfmt='a:listall, b:baseref ref, r:remove, n:newbr, s:stay, m:merge'
 args='[branch]'
 eval `''{aux/getflags $*} || exec aux/usage
 
@@ -12,6 +12,8 @@ modified=()
 deleted=()
 failed=()
 if(~ $#* 0){
+	if(~ 1 $baseref $#newbr $#remove $#merge)
+		die 'missing branch name'
 	if(~ $#listall 0)
 		awk '$1=="branch"{print $2}' < $gitfs/ctl
 	if not

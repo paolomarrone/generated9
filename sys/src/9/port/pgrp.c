@@ -18,7 +18,6 @@ newpgrp(void)
 	if(p == nil)
 		error(Enomem);
 	p->ref = 1;
-	p->mntordertail = &p->mntorder;
 	return p;
 }
 
@@ -45,7 +44,6 @@ void
 closepgrp(Pgrp *p)
 {
 	Mhead **h, **e, *f;
-	Mount *m;
 
 	if(decref(p))
 		return;
@@ -54,53 +52,26 @@ closepgrp(Pgrp *p)
 	for(h = p->mnthash; h < e; h++) {
 		while((f = *h) != nil){
 			*h = f->hash;
-			wlock(&f->lock);
-			m = f->mount;
-			f->mount = nil;
-			wunlock(&f->lock);
-			mountfree(m);
 			putmhead(f);
 		}
 	}
+	free(p->index);
 	free(p);
-}
-
-void
-pgrpinsert(Pgrp *pg, Mount *m)
-{
-	m->order = nil;
-	*pg->mntordertail = m;
-	pg->mntordertail = &m->order;
-}
-
-void
-pgrpremove(Pgrp *pg, Mount *m)
-{
-	Mount *f, **l = &pg->mntorder;
-
-	for(f = pg->mntorder; f != nil; f = f->order) {
-		if(f == m){
-			if((*l = f->order) == nil)
-				pg->mntordertail = l;
-			f->order = nil;
-			return;
-		}
-		l = &f->order;
-	}
 }
 
 void
 pgrpcpy(Pgrp *to, Pgrp *from, int flag)
 {
-	Mount *n, *m, **link;
 	Mhead *f, **l, *mh;
+	Mount *n, *m;
 	int i;
 
+	assert(to != from);
+	rlock(&from->ns);
 	wlock(&to->ns);
-	wlock(&from->ns);	/* must wlock to protect from->mntorder->norder */
 	if(waserror()){
-		wunlock(&from->ns);
 		wunlock(&to->ns);
+		runlock(&from->ns);
 		nexterror();
 	}
 
@@ -110,6 +81,7 @@ pgrpcpy(Pgrp *to, Pgrp *from, int flag)
 	if((flag & RFNAMEG) == 0)
 		goto Done;
 
+	to->mountid = from->mountid;
 	for(i = 0; i < MNTHASH; i++) {
 		l = &to->mnthash[i];
 		for(f = from->mnthash[i]; f != nil; f = f->hash) {
@@ -119,30 +91,41 @@ pgrpcpy(Pgrp *to, Pgrp *from, int flag)
 				nexterror();
 			}
 			mh = newmhead(f->from);
-			*l = mh;
-			l = &mh->hash;
-			link = &mh->mount;
-			for(m = f->mount; m != nil; m = m->next) {
-				n = newmount(m->to, m->mflag, m->spec);
-				n->umh = mh;
-				*link = n;
-				link = &n->next;
-				m->norder = n;	/* for from->mntorder loop below */
+			if(waserror()){
+				putmhead(mh);
+				nexterror();
+			}
+			if(f->nmount > 1){
+				mh->mount = malloc(f->nmount*sizeof(Mount*));
+				if(mh->mount == nil)
+					error(Enomem);
+			}
+			for(mh->nmount = 0; mh->nmount < f->nmount; mh->nmount++){
+				m = f->mount[mh->nmount];
+				n = newmount(m->to, m->mflag, m->spec, m->id);
+				mh->mount[mh->nmount] = n;
 			}
 			runlock(&f->lock);
 			poperror();
+			poperror();
+
+			*l = mh;
+			l = &mh->hash;
 		}
 	}
-	/* add mounts in original mntorder */
-	for(m = from->mntorder; m != nil; m = m->order){
-		n = m->norder;
-		m->norder = nil;
-		pgrpinsert(to, n);
-	}
 Done:
-	wunlock(&from->ns);
+	pgrpupdate(to);
 	wunlock(&to->ns);
+	runlock(&from->ns);
 	poperror();
+}
+
+void
+pgrpupdate(Pgrp *pg)
+{
+	free(pg->index);
+	pg->index = nil;
+	pg->nindex = 0;
 }
 
 int
@@ -162,9 +145,9 @@ devmasked(Pgrp *pgrp, int i)
 }
 
 void
-devmask(Pgrp *pgrp, int invert, char *devs)
+devmask(Pgrp *pg, int invert, char *devs)
 {
-	uchar mask[sizeof pgrp->devmask];
+	uchar mask[sizeof pg->devmask];
 	Rune r;
 	int i;
 
@@ -180,10 +163,10 @@ devmask(Pgrp *pgrp, int invert, char *devs)
 		mask[i>>3] |= 1<<(i&7);
 	}
 
-	wlock(&pgrp->ns);
+	wlock(&pg->ns);
 	for(i=0; i < sizeof mask; i++)
-		pgrp->devmask[i] |= mask[i] ^ invert;
-	wunlock(&pgrp->ns);
+		pg->devmask[i] |= mask[i] ^ invert;
+	wunlock(&pg->ns);
 }
 
 Fgrp*
@@ -296,18 +279,19 @@ forceclosefgrp(void)
 
 
 Mount*
-newmount(Chan *to, int flag, char *spec)
+newmount(Chan *to, int flag, char *spec, uvlong id)
 {
 	Mount *m;
 
 	if(spec == nil)
 		spec = "";
-	m = malloc(sizeof(Mount)+strlen(spec)+1);
+	m = malloc(sizeof(Mount)+strlen(spec));
 	if(m == nil)
 		error(Enomem);
+	m->id = id;
 	m->to = to;
-	incref(to);
 	m->mflag = flag;
+	incref(to);
 	strcpy(m->spec, spec);
 	setmalloctag(m, getcallerpc(&to));
 	return m;
@@ -316,13 +300,10 @@ newmount(Chan *to, int flag, char *spec)
 void
 mountfree(Mount *m)
 {
-	Mount *f;
-
-	while((f = m) != nil) {
-		m = m->next;
-		cclose(f->to);
-		free(f);
-	}
+	if(m == nil)
+		return;
+	ccloseq(m->to);
+	free(m);
 }
 
 void

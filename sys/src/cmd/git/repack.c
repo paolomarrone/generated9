@@ -8,7 +8,7 @@
 int
 cleanup(Hash h)
 {
-	char newpfx[42], dpath[256], fpath[256];
+	char newpfx[128], dpath[256], fpath[256];
 	int i, j, nd;
 	Dir *d;
 

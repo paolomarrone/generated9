@@ -82,6 +82,10 @@ git/pull, git/rm, git/serve, git/hist \- manage git repositories
 .B -b
 ]
 [
+.B -h
+.I hash
+]
+[
 .B -u
 .I upstream
 ]
@@ -236,6 +240,13 @@ Passing the
 .I upstream
 option will cause the upstream to be configured to
 .I upstream.
+Passing the
+.B -h
+.I hash
+option will select the hash to use for the repo.
+Valid options are
+.B sha1 and
+.BR sha256 .
 .PP
 .I Git/clone
 will take an existing repository, served over either the

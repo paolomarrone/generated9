@@ -30,6 +30,8 @@ parsecaps(char *caps, Conn *c)
 {
 	char *p, *n, *s, *t;
 
+	if((p = strchr(caps, '\n')) != nil)
+		*p = 0;
 	for(p = caps; p != nil; p = n){
 		n = strchr(p, ' ');
 		if(n != nil)
@@ -42,6 +44,8 @@ parsecaps(char *caps, Conn *c)
 			c->sideband = 1;
 		else if(matchcap(p, "side-band-64k", 1) != nil)
 			c->sideband64k = 1;
+		else if((s = matchcap(p, "object-format=", 0)) != nil)
+			snprint(c->hashfmt, sizeof(c->hashfmt), "%s", s);
 		else if((s = matchcap(p, "symref=", 0)) != nil){
 			if((t = strchr(s, ':')) == nil)
 				continue;

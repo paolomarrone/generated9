@@ -48,6 +48,28 @@ touch(Dent *de, Msg *msg)
 	wunlock(de);
 }
 
+static Amsg*
+amtrunc(int op, Fid *f, Dent *de, vlong lo)
+{
+	Amsg *am;
+
+	/* rclose can't error, so it preallocs */
+	if(op == AOrclose)
+		am = f->rclose;
+	else
+		am = emalloc(sizeof(Amsg), 1);
+	if(de != nil)
+		aincl(&de->ref, 1);
+	aincl(&f->mnt->ref, 1);
+	am->op = op;
+	am->mnt = f->mnt;
+	am->qpath = f->qpath;
+	am->off = lo;
+	am->end = f->dent->length;
+	am->dent = de;
+	return am;
+}
+
 static void
 wrbarrier(void)
 {
@@ -831,41 +853,58 @@ putfid(Fid *f)
 }
 
 static Fid*
-dupfid(Conn *c, u32int new, Fid *f)
+newfid(Fid *f, u32int new)
 {
-	Fid *n, *o;
-	u32int h;
+	Fid *n;
 
-	h = ihash(new) % Nfidtab;
-	if((n = malloc(sizeof(Fid))) == nil)
-		return nil;
-
-	*n = *f;
+	n = emalloc(sizeof(Fid), 1);
+	memcpy(n, f, sizeof(Fid));
 	memset(&n->RWLock, 0, sizeof(RWLock));
+	aswapl(&n->ref, 1);
 	n->fid = new;
-	aswapl(&n->ref, 2); /* one for dup, one for clunk */
 	n->mode = -1;
 	n->next = nil;
+	if(n->mnt != nil)
+		aincl(&n->mnt->ref, 1);
+	aincl(&n->dent->ref, 1);
+	aincl(&n->dir->ref, 1);
+	return n;
+}
 
+static int
+addfid(Conn *c, Fid *n)
+{
+	Fid *o;
+	u32int h;
+
+
+	h = ihash(n->fid) % Nfidtab;
 	lock(&c->fidtablk[h]);
 	for(o = c->fidtab[h]; o != nil; o = o->next)
-		if(o->fid == new)
+		if(o->fid == n->fid)
 			break;
 	if(o == nil){
 		n->next = c->fidtab[h];
 		c->fidtab[h] = n;
 	}
 	unlock(&c->fidtablk[h]);
-
 	if(o != nil){
-		fprint(2, "fid in use: %d == %d\n", o->fid, new);
-		free(n);
-		return nil;
+		putfid(n);
+		return 0;
 	}
-	if(n->mnt != nil)
-		aincl(&n->mnt->ref, 1);
-	aincl(&n->dent->ref, 1);
-	aincl(&n->dir->ref, 1);
+	aincl(&n->ref, 1);
+	return 1;
+
+}
+
+static Fid*
+dupfid(Conn *c, u32int new, Fid *f)
+{
+	Fid *n;
+
+	n = newfid(f, new);
+	if(!addfid(c, n))
+		return nil;
 	setmalloctag(n, getcallerpc(&c));
 	return n;
 }
@@ -903,17 +942,19 @@ clunkfid(Conn *c, Fid *fid, Amsg **ao)
 		f->scan = nil;
 	}
 
+	/*
+	 * ao is nil when called from walk1, because
+	 * a failed walk doesn't have side effects,
+	 * it just needs to dispose of the fid.
+	 *
+	 * because a walk can't move an opened fid,
+	 * and rclose is an open flag, we know that
+	 * rclose will be nil in this case.
+	 */
 	wlock(f->dent);
 	if(f->rclose != nil && !f->dent->gone){
-		aincl(&f->dent->ref, 1);
-		aincl(&f->mnt->ref, 1);
-		(*ao) = f->rclose;
-		(*ao)->op = AOrclose;
-		(*ao)->mnt = f->mnt;
-		(*ao)->qpath = f->qpath;
-		(*ao)->off = 0;
-		(*ao)->end = f->dent->length;
-		(*ao)->dent = f->dent;
+		assert(ao != nil);
+		*ao = amtrunc(AOrclose, f, f->dent, 0);
 		f->dent->gone = 1;
 		f->rclose = nil;
 	}
@@ -1381,7 +1422,6 @@ fswalk(Fmsg *m)
 	Dent *dent, *dir;
 	Fid *o, *f;
 	Mount *mnt, *wmnt;
-	Amsg *ao;
 	Tree *t;
 	Fcall r;
 	Xdir d;
@@ -1451,8 +1491,7 @@ fswalk(Fmsg *m)
 	if(i == 0 && m->nwname != 0)
 		error(Esrch);
 	if(m->fid != m->newfid && i == m->nwname){
-		if((f = dupfid(m->conn, m->newfid, o)) == nil)
-			error(Efid);
+		f = newfid(o, m->newfid);
 		runlock(o);
 		putfid(o);
 	} else {
@@ -1467,11 +1506,9 @@ fswalk(Fmsg *m)
 	}
 	if(i > 0 && i == m->nwname){
 		wlock(f);
-		ao = nil;
 		if(waserror()){
 			if(o != f)
-				clunkfid(m->conn, f, &ao);
-			assert(ao == nil);
+				clunkfid(m->conn, f, nil);
 			wunlock(f);
 			nexterror();
 		}
@@ -1509,6 +1546,13 @@ fswalk(Fmsg *m)
 		wunlock(f);
 		poperror();
 	}
+	/*
+	 * delay making the new fid visible until
+	 * we know everything is in order.
+	 */
+	if(m->fid != m->newfid && i == m->nwname)
+		if(!addfid(m->conn, f))
+			error(Efid);
 	clunkmount(wmnt);
 	putfid(f);
 	poperror();
@@ -1563,7 +1607,6 @@ fswstat(Fmsg *m, Amsg **ao)
 	Key k;
 	User *u;
 
-	*ao = nil;
 	rename = 0;
 	if((f = getfid(m->conn, m->fid)) == nil)
 		error(Enofid);
@@ -1614,26 +1657,17 @@ fswstat(Fmsg *m, Amsg **ao)
 			error(Ewstatl);
 		if(d.length != de->length){
 			if(d.length > de->length){
-				while(de->trunc)
+				while(de->trunc != 0)
 					rsleep(&de->truncrz);
-			}else if(d.length < de->length){
-				*ao = emalloc(sizeof(Amsg), 1);
+			}
+			if(d.length < de->length){
+				*ao = amtrunc(AOclear, f, de, d.length);
 				if(waserror()){
 					freeamsg(*ao);
 					*ao = nil;
 					nexterror();
 				}
-				de->trunc++;
-				aincl(&de->ref, 1);
-				aincl(&f->mnt->ref, 1);
-				(*ao)->op = AOclear;
-				(*ao)->mnt = f->mnt;
-				(*ao)->qpath = f->qpath;
-				(*ao)->off = d.length;
-				(*ao)->end = f->dent->length;
-				(*ao)->dent = de;
 			}
-			de->length = d.length;
 			n.length = d.length;
 			op |= Owsize;
 			PACK64(p, n.length);
@@ -1766,10 +1800,12 @@ fswstat(Fmsg *m, Amsg **ao)
 	assert(nm <= nelem(mb));
 	upsert(f->mnt, mb, nm);
 
+	/* now we're committed, so it's safe to modify de */
 	de->Xdir = n;
 	if(rename)
 		cpkey(de, &k, de->buf, sizeof(de->buf));
-
+	if(*ao != nil)
+		de->trunc++;
 	r.type = Rwstat;
 	respond(m, &r);
 
@@ -1970,6 +2006,7 @@ fsremove(Fmsg *m, Amsg **ao)
 		error(Enofid);
 	t = agetp(&f->mnt->root);
 	nm = 0;
+
 	wlock(f);
 	clunkfid(m->conn, f, ao);
 	if(agetl(&fs->rdonly))
@@ -2022,14 +2059,7 @@ fsremove(Fmsg *m, Amsg **ao)
 		mb[nm].nv = 0;
 		nm++;
 	}else{
-		*ao = emalloc(sizeof(Amsg), 1);
-		aincl(&f->mnt->ref, 1);
-		(*ao)->op = AOclear;
-		(*ao)->mnt = f->mnt;
-		(*ao)->qpath = f->qpath;
-		(*ao)->off = 0;
-		(*ao)->end = f->dent->length;
-		(*ao)->dent = nil;
+		*ao = amtrunc(AOclear, f, nil, 0);
 	}
 	touch(f->dir, &mb[nm++]);
 	assert(nm <= nelem(mb));
@@ -2062,7 +2092,7 @@ fsopen(Fmsg *m, Amsg **ao)
 		nexterror();
 	}
 	if(m->mode & OTRUNC)
-		while(f->dent->trunc)
+		while(f->dent->trunc != 0)
 			rsleep(&f->dent->truncrz);
 	wlock(f->dent);
 	if(waserror()){
@@ -2110,19 +2140,10 @@ fsopen(Fmsg *m, Amsg **ao)
 			*ao = nil;
 			nexterror();
 		}
-		*ao = emalloc(sizeof(Amsg), 1);
-		f->dent->trunc++;
-		aincl(&f->dent->ref, 1);
-		aincl(&f->mnt->ref, 1);
-		(*ao)->op = AOclear;
-		(*ao)->mnt = f->mnt;
-		(*ao)->qpath = f->qpath;
-		(*ao)->off = 0;
-		(*ao)->end = f->dent->length;
-		(*ao)->dent = f->dent;
-
+		*ao = amtrunc(AOclear, f, f->dent, 0);
 		f->dent->muid = f->uid;
 		f->dent->qid.vers++;
+		f->dent->trunc++;
 		f->dent->length = 0;
 
 		mb.op = Owstat;
@@ -2417,7 +2438,7 @@ fswrite(Fmsg *m)
 	if(agetl(&fs->rdonly))
 		error(Erdonly);
 	wlock(f);
-	while(f->dent->trunc)
+	while(f->dent->trunc != 0)
 		rsleep(&f->dent->truncrz);
 	wlock(f->dent);
 	if(waserror()){
@@ -2566,6 +2587,7 @@ putconn(Conn *c)
 			aincl(&f->ref, 1);
 			unlock(&c->fidtablk[i]);
 			
+			a = nil;
 			wlock(f);
 			clunkfid(c, f, &a);
 			wunlock(f);
@@ -2724,9 +2746,9 @@ runmutate(int, void *)
 			switch(m->type){
 			case Tcreate:	fscreate(m);		break;
 			case Twrite:	fswrite(m);		break;
-			case Twstat:	fswstat(m, &a);	break;
+			case Twstat:	fswstat(m, &a);		break;
 			case Tremove:	fsremove(m, &a);	break;
-			case Topen:	fsopen(m, &a);	break;
+			case Topen:	fsopen(m, &a);		break;
 			default:	abort();		break;
 			}
 			poperror();
@@ -3094,18 +3116,17 @@ runsweep(int, void*)
 	while(1){
 		if((am = chrecv(fs->swchan)) == nil)
 			break;
+		assert(am->m == nil);
 		if(waserror()){
-			if(am->m != nil)
-				rerror(am->m, errmsg());
+			fprint(2, "sweep error: %s\n", errmsg());
+			freeamsg(am);
 			continue;
 		}
-		assert(am->m == nil);
+		if(agetl(&fs->rdonly))
+			error(Erdonly);
 		switch(am->op){
 		case AOrclose:
-			if(agetl(&fs->rdonly)){
-				fprint(2, "rclose on read only fs");
-				goto Next;
-			}
+			tracem("rclose");
 			nm = 0;
 			mb[nm].op = Odelete;
 			mb[nm].k = am->dent->k;
@@ -3123,25 +3144,16 @@ runsweep(int, void*)
 			qlock(&fs->mutlk);
 			if(waserror()){
 				qunlock(&fs->mutlk);
-				fprint(2, "%s", errmsg());
-				goto Next;
+				nexterror();
 			}
 			upsert(am->mnt, mb, nm);
 			qunlock(&fs->mutlk);
 			poperror();
 			/* fallthrough */
 		case AOclear:
-			if(agetl(&fs->rdonly)){
-				fprint(2, "clear on read only fs\n");
-				goto Next;
-			}
 			tracem("bgclear");
-			if(waserror()){
-				fprint(2, "clear file %llx: %s\n", am->qpath, errmsg());
-				break;
-			}
-			fs->snap.dirty = 1;
 			nm = 0;
+			fs->snap.dirty = 1;
 			for(off = am->off; off < am->end; off += Blksz){
 				mb[nm].op = Oclearb;
 				mb[nm].k = buf + Offksz * nm;
@@ -3156,8 +3168,11 @@ Again:
 					qlock(&fs->mutlk);
 					if(waserror()){
 						qunlock(&fs->mutlk);
-						if(strcmp(errmsg(), Efull) != 0)
+						if(strcmp(errmsg(), Efull) != 0){
+							/* not sure what to do here */
+							aincl(&fs->rdonly, 1);
 							nexterror();
+						}
 						fprint(2, "waiting for sweep...\n");
 						sleep(5000);
 						goto Again;
@@ -3169,18 +3184,16 @@ Again:
 					nm = 0;
 				}
 			}
-			if(am->dent != nil){
+			if(am->op == AOclear && am->dent != nil){
 				qlock(&fs->mutlk);
 				am->dent->trunc--;
 				rwakeup(&am->dent->truncrz);
 				qunlock(&fs->mutlk);
 			}
-			poperror();
 			break;
 		default:
 			abort();
 		}
-Next:
 		poperror();
 		assert(estacksz() == 0);
 		freeamsg(am);

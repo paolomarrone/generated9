@@ -361,6 +361,8 @@ matchpfx(Hash *h, char *ref)
 	for(i = 0, p = ref; *p; p++, i++){
 		if((c = charval(*p)) == -1)
 			return -1;
+		if(i/2 >= hashsz)
+			return -1;
 		pfx.h[i/2] |= c;
 		if((i & 1) == 0)
 			pfx.h[i/2] <<= 4;
