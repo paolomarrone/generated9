@@ -681,7 +681,8 @@ read(int fd, uchar *p, long n, vlong *offp)
 			c->devoffset = 0;
 		}
 		mountrewind(c);
-		unionrewind(c);
+		if(c->umh != nil)
+			unionrewind(c);
 	}
 
 	if(c->qid.type & QTDIR){
