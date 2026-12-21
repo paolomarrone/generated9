@@ -4,4 +4,5 @@ cd -- "$(dirname -- "$0")/.."
 # QEMU starts one server per guest connection, using stdin/stdout for 9P.
 # No listening TCP socket is opened on the host.
 mkdir -p boot/cache
-exec sys/src/cmd/unix/u9fs/u9fs -a none -u "$(id -un)" -l boot/cache/u9fs.log .
+# Allow 32 KiB of data plus IOHDRSZ for the 9P header.
+exec sys/src/cmd/unix/u9fs/u9fs -m 32792 -a none -u "$(id -un)" -l boot/cache/u9fs.log .
