@@ -169,6 +169,7 @@ struct Block
 	Bpool*	pool;
 	ushort	flag;
 	ushort	checksum;		/* IP checksum of complete packet (minus media header) */
+	ulong	size;			/* original aligned data size */
 };
 
 #define BLEN(s)	((s)->wp - (s)->rp)
@@ -1043,6 +1044,7 @@ struct PMach
 	Perf	perf;			/* performance counters */
 
 	uvlong	cyclefreq;		/* Frequency of user readable cycle counter */
+	Block*	bspare;			/* last small block freed on this cpu */
 };
 
 /* queue state bits,  Qmsg, Qcoalesce, and Qkick can be set in qopen */

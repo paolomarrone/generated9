@@ -9,6 +9,7 @@ enum
 {
 	Hdrspc		= 64,		/* leave room for high-level headers */
 	Tlrspc		= 16,		/* extra room at the end for pad/crc/mac */
+	Maxspare	= ROUND(BY2PG+Tlrspc, BLOCKALIGN),
 	Bdead		= 0x51494F42,	/* "QIOB" */
 };
 
@@ -16,24 +17,36 @@ static Block*
 _allocb(ulong size, ulong align)
 {
 	Block *b;
+	int s;
 
 	size = ROUND(size+Tlrspc, align);
-	if((b = mallocz(sizeof(Block)+Hdrspc+size+align-1, 0)) == nil)
-		return nil;
+
+	/* Keep one block per cpu. Match sizes so queue accounting stays the same. */
+	b = nil;
+	if(align == BLOCKALIGN && size <= Maxspare){
+		s = splhi();
+		if(m->bspare != nil && m->bspare->size == size){
+			b = m->bspare;
+			m->bspare = nil;
+		}
+		splx(s);
+	}
+	if(b == nil){
+		if((b = mallocz(sizeof(Block)+Hdrspc+size+align-1, 0)) == nil)
+			return nil;
+		b->size = size;
+		b->base = (uchar*)ROUND((uintptr)&b[1], (uintptr)align);
+		b->lim = (uchar*)(((uintptr)b + msize(b)) & ~((uintptr)align-1));
+	}
 
 	b->next = nil;
 	b->list = nil;
 	b->pool = nil;
 	b->flag = 0;
-
-	/* align start of data portion by rounding up */
-	b->base = (uchar*)ROUND((uintptr)&b[1], (uintptr)align);
-
-	/* align end of data portion by rounding down */
-	b->lim = (uchar*)(((uintptr)b + msize(b)) & ~((uintptr)align-1));
+	b->checksum = 0;
 
 	/* leave room at beginning for added headers */
-	b->wp = b->rp = b->lim - size;
+	b->wp = b->rp = b->lim - b->size;
 
 	return b;
 }
@@ -91,6 +104,8 @@ void
 freeb(Block *b)
 {
 	Bpool *p;
+	Block *old;
+	int s;
 	void *dead = (void*)Bdead;
 
 	if(b == nil)
@@ -98,7 +113,7 @@ freeb(Block *b)
 
 	if((p = b->pool) != nil) {
 		b->next = nil;
-		b->rp = b->wp = b->lim - ROUND(p->size+Tlrspc, p->align);
+		b->rp = b->wp = b->lim - b->size;
 		b->flag = BINTR;
 		ilock(p);
 		b->list = p->head;
@@ -112,10 +127,18 @@ freeb(Block *b)
 	b->list = dead;
 	b->rp = dead;
 	b->wp = dead;
-	b->lim = dead;
-	b->base = dead;
 	b->pool = dead;
 
+	if(b->size <= Maxspare){
+		s = splhi();
+		old = m->bspare;
+		m->bspare = b;
+		splx(s);
+		if((b = old) == nil)
+			return;
+	}
+	b->lim = dead;
+	b->base = dead;
 	free(b);
 }
 
@@ -180,6 +203,7 @@ growbp(Bpool *p, int n)
 	}
 	setmalloctag(b, getcallerpc(&p));
 	while(n > 0){
+		b->size = ROUND(p->size+Tlrspc, p->align);
 		b->base = a;
 		a += size;
 		b->lim = a;
