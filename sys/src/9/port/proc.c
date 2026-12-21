@@ -32,6 +32,7 @@ static struct Procalloc
 	int	nextindex;
 } procalloc;
 
+static Lock schedlock;
 Schedq	runq[Nrq];
 ulong	runvec;
 
@@ -388,7 +389,7 @@ queueproc(Schedq *rq, Proc *p)
 {
 	int pri = rq - runq;
 
-	lock(runq);
+	lock(&schedlock);
 	switch(p->state){
 	case New:
 	case Queueing:
@@ -406,7 +407,7 @@ queueproc(Schedq *rq, Proc *p)
 	case Ready:
 	case Running:
 	case Waitrelease:
-		unlock(runq);
+		unlock(&schedlock);
 		return -1;
 	}
 	p->state = Ready;
@@ -451,10 +452,9 @@ queueproc(Schedq *rq, Proc *p)
 			rq->head = p;
 		rq->tail = p;
 	}
-	rq->n++;
 	nrdy++;
 	runvec |= 1<<pri;
-	unlock(runq);
+	unlock(&schedlock);
 	return 0;
 }
 
@@ -502,7 +502,7 @@ dequeueproc(Schedq *rq, Proc *tp)
 {
 	Proc *l, *p;
 
-	if(!canlock(runq))
+	if(!canlock(&schedlock))
 		return nil;
 
 	/*
@@ -520,7 +520,7 @@ dequeueproc(Schedq *rq, Proc *tp)
 	 *  p->mach==0 only when process state is saved
 	 */
 	if(p == nil || p->mach != nil){
-		unlock(runq);
+		unlock(&schedlock);
 		return nil;
 	}
 	if(p->rnext == nil)
@@ -531,14 +531,13 @@ dequeueproc(Schedq *rq, Proc *tp)
 		rq->head = p->rnext;
 	if(rq->head == nil)
 		runvec &= ~(1<<(rq-runq));
-	rq->n--;
 	nrdy--;
 	if(p->state != Ready){
 		iprint("dequeueproc %s %lud %s pc %p\n",
 			p->text, p->pid, statename[p->state], getcallerpc(&rq));
 		p = nil;
 	}
-	unlock(runq);
+	unlock(&schedlock);
 	return p;
 }
 
@@ -675,13 +674,13 @@ canpage(Proc *p)
 	int ok = 0;
 
 	splhi();
-	lock(runq);
+	lock(&schedlock);
 	/* Only reliable way to see if we are Running */
 	if(p->mach == nil) {
 		p->newtlb = 1;
 		ok = 1;
 	}
-	unlock(runq);
+	unlock(&schedlock);
 	spllo();
 
 	return ok;
