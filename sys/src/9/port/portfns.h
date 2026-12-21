@@ -413,6 +413,7 @@ void		validname(char*, int);
 char*		validnamedup(char*, int);
 void		validstat(uchar*, int);
 void*		vmemchr(void*, int, ulong);
+void		(*wakeidle)(int);
 Proc*		wakeup(Rendez*);
 int		walk(Chan**, char**, int, int, int*);
 void		wlock(RWLock*);

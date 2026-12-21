@@ -465,15 +465,17 @@ queueproc(Schedq *rq, Proc *p)
 void
 ready(Proc *p)
 {
-	int s, pri;
+	int s, pri, cpu;
 
 	s = splhi();
+	/* Once queued, p can run and exit on another CPU. */
+	cpu = p->wired ? p->affinity : -1;
 	switch(edfready(p)){
 	default:
 		splx(s);
 		return;
 	case 0:
-		if(up != p && (!p->wired || p->affinity == m->machno))
+		if(up != p && (cpu < 0 || cpu == m->machno))
 			m->readied = p;	/* group scheduling */
 		pri = reprioritize(p);
 		break;
@@ -489,6 +491,8 @@ ready(Proc *p)
 		pt = proctrace;
 		if(pt != nil)
 			pt(p, SReady, 0);
+		if(cpu >= 0 && cpu != m->machno && wakeidle != nil)
+			wakeidle(cpu);
 	}
 	splx(s);
 }

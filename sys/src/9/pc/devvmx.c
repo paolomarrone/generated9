@@ -964,12 +964,6 @@ cmdsetmeminfo(VmCmd *cmd, va_list va)
 }
 
 static void
-vmxinterrupt(Ureg*, void*)
-{
-	/* Wake an idle processor or leave VMX non-root mode to process commands. */
-}
-
-static void
 vmxreset(void)
 {
 	ulong regs[4];
@@ -1004,8 +998,6 @@ vmxreset(void)
 		if(vmxmachp(i) == nil)
 			error(Enomem);
 	}
-	if(conf.nmach > 1)
-		intrenable(IrqVMX, vmxinterrupt, nil, BUSUNKNOWN, "vmx");
 	gotvmx = 1;
 }
 
@@ -2149,9 +2141,9 @@ vmxcmd(Vmx *vmx, int (*f)(VmCmd *, va_list), ...)
 	while(waserror())
 		if(f != cmdquit)
 			cmd.scratched = 1;
-	wakeup(&vmx->cmdwait);
-	if(vmx->machno != m->machno)
-		lapicipi(vmx->machno, VectorPIC+IrqVMX);
+	/* A running guest needs an interrupt to leave VMX non-root mode. */
+	if(wakeup(&vmx->cmdwait) == nil && vmx->machno != m->machno)
+		lapicipi(vmx->machno, VectorPIC+IrqIPI);
 	do
 		sleep(&cmd, iscmddone, &cmd);
 	while(!iscmddone(&cmd));

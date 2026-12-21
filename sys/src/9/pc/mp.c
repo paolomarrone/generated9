@@ -191,6 +191,26 @@ printapic(Apic *apic)
 	}
 }
 
+static void
+mpipi(Ureg*, void*)
+{
+	/* The interrupt itself wakes HLT or forces a VM exit. */
+}
+
+static void
+mpwakeidle(int cpu)
+{
+	extern int idle_spin;
+	Mach *mach;
+
+	if(!active.machs[cpu] || idle_spin)
+		return;
+	mach = MACHP(cpu);
+	/* MWAIT already watches nrdy. Only HLT needs an interrupt. */
+	if(mach->proc == nil && (mach->cpuidcx & Monitor) == 0)
+		lapicipi(cpu, VectorPIC+IrqIPI);
+}
+
 void
 mpinit(void)
 {
@@ -267,6 +287,11 @@ mpinit(void)
 			apic->machno = conf.nmach++;
 			mpstartap(apic);
 		}
+	}
+
+	if(conf.nmach > 1){
+		intrenable(IrqIPI, mpipi, nil, BUSUNKNOWN, "ipi");
+		wakeidle = mpwakeidle;
 	}
 
 	/*
