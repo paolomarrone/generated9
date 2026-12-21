@@ -56,6 +56,35 @@ install userland, run `cd /sys/src` and `mk install` inside generated9.
 The pinned bootstrap still includes the old `news` binary. Remove it with
 `rm -f /amd64/bin/news` to use upstream's `/rc/bin/news`.
 
+### Measure SMP
+
+Vary `-smp` with the same pc64 kernel and memory size. Use KVM with a
+synchronized TSC. Run in an idle guest.
+
+```rc
+@{
+    rfork ne
+    ramfs -m /n/bench && cd /n/bench || exit $status
+    6c -FTVw /root/boot/smpbench.c && 6l -o smpbench smpbench.6 || exit $status
+    ./smpbench || exit $status
+    ./smpbench -u pread0 pread1 private uptime
+}
+```
+
+`smpbench [-u] [test ...]` starts one worker per CPU. `-u` disables wiring.
+The default tests cover computation, writes to /dev/null, malloc/free,
+page faults and segfree, private and shared locks, rendezvous and pipes.
+`loop` writes and reads one byte on a private pipe. `pipe` makes a round trip
+through a second process. Each pair has its own rendezvous group or pipe.
+
+The second command compares pread on a shared /dev/zero at offsets 0 and 1,
+a separate open per worker at offset 0, and uptime with an inherited clock fd.
+Wiring these readers can make a contended kernel lock very slow.
+
+Rows give test, CPUs, iterations per CPU, elapsed ns, latest start delay in ns,
+and system-wide context switches and faults from /dev/sysstat. Divide total
+iterations by elapsed time for throughput. Compare medians across runs.
+
 ## Native programs
 
 QuickJS needs the amd64 compiler's NaN comparison and register-save fixes;
