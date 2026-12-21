@@ -139,3 +139,25 @@ Coordinate concurrent builds when sharing it between VMs.
 The server log is `boot/cache/u9fs.log`. Guest `/tmp` is bound to
 `/usr/glenda/tmp`, visible on the host as `usr/glenda/tmp`.
 Source revisions and permission notices are in [CREDITS.md](../CREDITS.md).
+
+### Measure 9P
+
+Run this in generated9. The private namespace and ramfs disappear on exit.
+
+```rc
+@{
+    rfork ne
+    ramfs -m /n/bench && cd /n/bench || exit $status
+    6c -FTVw /root/boot/9pbench.c && 6l -o 9pbench 9pbench.6 || exit $status
+    mount -cn /srv/boot /n/raw || exit $status
+    for(d in /env /n/bench /tmp /n/raw/usr/glenda/tmp)
+        ./9pbench $d || exit $status
+}
+```
+
+This compares a kernel device, ramfs over a pipe, and the same u9fs
+directory with and without the mount cache. `9pbench [-n count] dir [size ...]`
+creates one temporary file with OEXCL and ORCLOSE. Sizes are 1 to 32768
+bytes. Each row gives the operation, payload bytes and mean nanoseconds per
+operation over 16 iterations by default. Reads are warmed, writes overwrite
+offset zero without a sync. Compare medians across runs.
