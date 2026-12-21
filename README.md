@@ -15,6 +15,13 @@ Meanwhile, this is where we differ now:
 - [Diskless QEMU boot](boot/README.md), with the writable checkout served as
   the guest's root filesystem over 9P. Adapted from
   [Russ Cox's Plan 9 tree](https://github.com/rsc/plan9).
+- The QEMU root mount supports 32 KiB transfers. On a Linux host,
+  `TCP_QUICKACK` cut the time for an 8 KiB write to u9fs from 41 ms to
+  60 µs in [`9pbench`](boot/README.md#measure-9p).
+- Each CPU keeps one small I/O buffer for reuse. On x86, the scheduler
+  wakes idle CPUs for wired processes. In
+  [`smpbench wake`](boot/README.md#measure-smp), a one-byte pipe round trip
+  between two QEMU/KVM vCPUs went from 10 ms to 9 µs.
 - [cowfs](sys/man/4/cowfs), a temporary copy-on-write view of a directory.
 - [Multicore vmx](sys/src/cmd/vmx/README), with xAPIC/x2APIC, improved TSC and
   scheduling, VirGL graphics, VirtIO audio and 9P file sharing. Tested with
@@ -56,6 +63,9 @@ cd generated9
 ./boot/qemu -vga         # graphical rio desktop
 ./boot/test              # native build and shared filesystem smoke test
 ```
+
+`getbin` installs the stock 9front kernel. For the new drivers and scheduler
+changes, [build and boot the generated9 kernel](boot/README.md#build-and-boot).
 
 See [CREDITS.md](CREDITS.md) for exact source revisions and attribution, and
 [LICENSE](LICENSE) for the license of our additions and the locations of the
