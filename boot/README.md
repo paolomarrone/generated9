@@ -71,7 +71,8 @@ synchronized TSC. Run in an idle guest.
 }
 ```
 
-`smpbench [-u] [test ...]` starts one worker per CPU. `-u` disables wiring.
+`smpbench [-u] [test ...]` normally starts one worker per CPU.
+`-u` disables wiring.
 The default tests cover computation, writes to /dev/null, malloc/free,
 page faults and segfree, private and shared locks, rendezvous and pipes.
 `loop` writes and reads one byte on a private pipe. `pipe` makes a round trip
@@ -79,11 +80,15 @@ through a second process. Each pair has its own rendezvous group or pipe.
 
 The second command compares pread on a shared /dev/zero at offsets 0 and 1,
 a separate open per worker at offset 0, and uptime with an inherited clock fd.
-Wiring these readers can make a contended kernel lock very slow.
 
-Rows give test, CPUs, iterations per CPU, elapsed ns, latest start delay in ns,
-and system-wide context switches and faults from /dev/sysstat. Divide total
-iterations by elapsed time for throughput. Compare medians across runs.
+With at least two CPUs, add `./smpbench wake` to the block above.
+It times one pair on CPUs 0 and 1 after one untimed pipe round trip.
+Use `./smpbench -u wake` to let the scheduler place both processes.
+
+Rows give test, workers, iterations per worker, elapsed ns, latest start
+delay in ns, and system-wide context switches and faults from /dev/sysstat.
+Divide total iterations by elapsed time for throughput. Compare medians
+across runs.
 
 ## Native programs
 

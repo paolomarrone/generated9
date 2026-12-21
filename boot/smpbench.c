@@ -7,7 +7,7 @@ enum {
 	Page = 4096,
 	Chunk = 256,
 	Cpu = 0, Null, Heap, Pages, Local, Shared, Meet, Loop, Pipe,
-	Read0, Read1, Own, Time,
+	Read0, Read1, Own, Time, Wake,
 };
 
 static struct {
@@ -27,6 +27,7 @@ static struct {
 	[Read1]	"pread1",	3000,
 	[Own]	"private",	3000,
 	[Time]	"uptime",	3000,
+	[Wake]	"wake",		128,
 };
 
 static struct {
@@ -37,7 +38,6 @@ static struct {
 } *s;
 
 static int wire = 1;
-static int ncpu;
 
 typedef struct Stats Stats;
 struct Stats {
@@ -130,6 +130,19 @@ relay(int what, int n, int *p)
 }
 
 static void
+transfer(int w, int r, uchar b, int n)
+{
+	uchar c;
+
+	while(n-- > 0){
+		if(write(w, &b, 1) != 1 || read(r, &c, 1) != 1)
+			sysfatal("pipe transfer: %r");
+		if(c != b)
+			sysfatal("pipe data mismatch");
+	}
+}
+
+static void
 heap(int n)
 {
 	void *p;
@@ -145,7 +158,7 @@ heap(int n)
 static void
 worker(int what, int cpu, int fd)
 {
-	int p[2], n, i, j, pid;
+	int p[2], n, i, j, pid, wake;
 	uvlong start;
 	uchar *mem, b;
 	ulong x;
@@ -153,6 +166,9 @@ worker(int what, int cpu, int fd)
 
 	mem = nil;
 	n = test[what].n;
+	wake = what == Wake;
+	if(wake)
+		what = Pipe;
 	if(wire)
 		wirecpu(cpu);
 	if(what == Null && (fd = open("/dev/null", OWRITE)) < 0)
@@ -176,8 +192,11 @@ worker(int what, int cpu, int fd)
 			sysfatal("rfork: %r");
 		if(what == Meet)
 			alarm(30000);	/* rendezvous cannot detect a dead peer */
-		if(pid == 0)
-			relay(what, n, p);
+		if(pid == 0){
+			if(wake && wire)
+				wirecpu(1);
+			relay(what, n+wake, p);	/* wake has one untimed round trip */
+		}
 		if(what == Pipe)
 			close(p[1]);
 	}
@@ -185,6 +204,8 @@ worker(int what, int cpu, int fd)
 	memset(&lk, 0, sizeof lk);
 	x = 1;
 	b = cpu;
+	if(wake)
+		transfer(p[0], p[0], b, 1);
 	if(semrelease(&s->ready, 1) < 0)
 		sysfatal("ready: %r");
 	gate(&s->go, 10000);
@@ -244,10 +265,7 @@ worker(int what, int cpu, int fd)
 		break;
 	case Loop:
 	case Pipe:
-		fd = what == Pipe ? p[0] : p[1];
-		for(i = 0; i < n; i++)
-			if(write(p[0], &b, 1) != 1 || read(fd, &b, 1) != 1 || b != cpu)
-				sysfatal("pipe transfer: %r");
+		transfer(p[0], what == Pipe ? p[0] : p[1], b, n);
 		break;
 	}
 	cycles(&s->end[cpu]);
@@ -261,19 +279,24 @@ worker(int what, int cpu, int fd)
 }
 
 static void
-run(int t)
+run(int t, int n)
 {
 	Stats a, b;
 	uvlong end, late;
 	int fd, i;
 
+	if(t == Wake){
+		if(wire && n < 2)
+			sysfatal("wake needs two CPUs");
+		n = 1;
+	}
 	fd = -1;
 	if((t == Read0 || t == Read1) && (fd = open("/dev/zero", OREAD)) < 0)
 		sysfatal("zero: %r");
 	if(t == Time && uptime() < 0)	/* share libc's open /dev/bintime */
 		sysfatal("uptime: %r");
 	memset(s, 0, sizeof *s);
-	for(i = 0; i < ncpu; i++){
+	for(i = 0; i < n; i++){
 		switch(rfork(RFPROC|RFFDG|RFREND)){
 		case -1:
 			sysfatal("rfork: %r");
@@ -283,19 +306,19 @@ run(int t)
 	}
 	if(fd >= 0)
 		close(fd);
-	for(i = 0; i < ncpu; i++)
+	for(i = 0; i < n; i++)
 		gate(&s->ready, 5000);
 	stats(&a);
 	/* Allow 20 ms for dispatch. A shared clock fd serializes reads. */
 	cycles(&s->start);
 	s->start += _tos->cyclefreq/50;
-	if(semrelease(&s->go, ncpu) < 0)
+	if(semrelease(&s->go, n) < 0)
 		sysfatal("start: %r");
-	for(i = 0; i < ncpu; i++)
+	for(i = 0; i < n; i++)
 		collect();
 	stats(&b);
 	end = late = s->start;
-	for(i = 0; i < ncpu; i++){
+	for(i = 0; i < n; i++){
 		if(s->end[i] <= s->begin[i])
 			sysfatal("clock");
 		if(s->begin[i] > late)
@@ -303,9 +326,9 @@ run(int t)
 		if(s->end[i] > end)
 			end = s->end[i];
 	}
-	if(t == Shared && s->count != ncpu*test[t].n)
+	if(t == Shared && s->count != n*test[t].n)
 		sysfatal("lock count");
-	print("%s %d %d %lld %lld %lud %lud\n", test[t].name, ncpu,
+	print("%s %d %d %lld %lld %lud %lud\n", test[t].name, n,
 		test[t].n, (vlong)((end-s->start)*1e9/_tos->cyclefreq),
 		(vlong)((late-s->start)*1e9/_tos->cyclefreq), b.cs-a.cs, b.faults-a.faults);
 }
@@ -314,7 +337,7 @@ void
 main(int argc, char **argv)
 {
 	Stats st;
-	int i, t;
+	int i, t, ncpu;
 
 	ARGBEGIN{
 	case 'u':
@@ -333,14 +356,14 @@ main(int argc, char **argv)
 		sysfatal("segattach: %r");
 	if(argc == 0)
 		for(t = 0; t < Read0; t++)
-			run(t);
+			run(t, ncpu);
 	for(i = 0; i < argc; i++){
 		for(t = 0; t < nelem(test); t++)
 			if(strcmp(argv[i], test[t].name) == 0)
 				break;
 		if(t == nelem(test))
 			sysfatal("unknown test %s", argv[i]);
-		run(t);
+		run(t, ncpu);
 	}
 	exits(nil);
 }
